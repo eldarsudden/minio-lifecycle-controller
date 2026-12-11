@@ -1,0 +1,54 @@
+image:
+  repository: ghcr.io/eldarsudden/minio-lifecycle-controller
+  tag: "v0.1.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# A single replica and Recreate avoid competing lifecycle writers.
+# Supply configuration either as individual env vars or multiline YAML.
+env: {}
+# Example single target:
+# env:
+#   MINIO_ENDPOINT: https://minio.example.com
+#   CONTROLLER_MODE: audit
+# Or multiline YAML (including multiple targets):
+# env:
+#   CONTROLLER_CONFIG_YAML: |
+#     mode: audit
+#     policy:
+#       noncurrent_days: 1
+# A preexisting Secret may contain MINIO_ACCESS_KEY, MINIO_SECRET_KEY, etc.
+existingSecret: ""
+# Additional ConfigMap/Secret references (Kubernetes envFrom syntax).
+envFrom: []
+# Explicit env valueFrom entries (Kubernetes env syntax); do not duplicate env keys.
+extraEnv: []
+# Optional CA certificate mounts or other read-only config volumes.
+extraVolumes: []
+extraVolumeMounts: []
+resources:
+  requests:
+    cpu: 20m
+    memory: 48Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+metrics:
+  enabled: true
+  port: 9090
+  service:
+    enabled: true
+    annotations: {}
+# No fixed UID/GID: OKD restricted-v2 SCC assigns them automatically.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
