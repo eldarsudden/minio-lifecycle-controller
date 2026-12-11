@@ -50,6 +50,10 @@ docker run -d --name lifecycle-controller --restart unless-stopped \
 
 Set `CONTROLLER_EXPIRATION_DAYS=30`, for example, to enable the optional current-object expiration policy. A versioned object's current version normally becomes hidden by a delete marker when expired; non-current expiry subsequently removes its older versions. The actual deletion is performed asynchronously by MinIO, not by this daemon; one day is not an exact 24-hour deletion SLA.
 
+## Kubernetes / OKD
+
+Deploy with the [Helm chart](charts/minio-lifecycle-controller). It supports arbitrary non-root UIDs on OKD, a read-only filesystem, a single replica, existing Secrets, ENV/YAML configuration, health probes and an internal metrics Service. No special SCC or cluster RBAC is required.
+
 ## Configuration
 
 All settings can be supplied through environment variables. No config file is necessary. For one target:
@@ -166,4 +170,4 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests and builds the container on main, pull requests and tags. Version tags (`v*`) additionally build and publish amd64/arm64 images in GHCR. Package visibility can be configured in GitHub Packages. No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. Automatic registry publication is not configured. Build and push an image to your chosen registry before deploying the Helm chart. No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
