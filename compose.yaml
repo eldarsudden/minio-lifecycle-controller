@@ -1,0 +1,18 @@
+services:
+  lifecycle-controller:
+    build: .
+    image: minio-lifecycle-controller:local
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:9090:9090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9090/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

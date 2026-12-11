@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.deps/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+config.local.yaml

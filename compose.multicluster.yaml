@@ -1,0 +1,41 @@
+services:
+  lifecycle-controller:
+    build: .
+    image: minio-lifecycle-controller:local
+    restart: unless-stopped
+    environment:
+      MINIO_PROD_ACCESS_KEY: ${MINIO_PROD_ACCESS_KEY:?required}
+      MINIO_PROD_SECRET_KEY: ${MINIO_PROD_SECRET_KEY:?required}
+      MINIO_DEV_ACCESS_KEY: ${MINIO_DEV_ACCESS_KEY:?required}
+      MINIO_DEV_SECRET_KEY: ${MINIO_DEV_SECRET_KEY:?required}
+      CONTROLLER_CONFIG_YAML: |
+        mode: audit
+        interval_seconds: 300
+        timeout_seconds: 30
+        policy:
+          noncurrent_days: 1
+          expiration_days: 30
+          expiration_scope: versioned
+          versioning_statuses: [Enabled, Suspended]
+        include_buckets: ["*"]
+        exclude_buckets: ["backups-*", "archive-*"]
+        metrics:
+          host: 0.0.0.0
+          port: 9090
+        targets:
+          - name: prod
+            endpoint: https://minio-prod.example.com
+            access_key_env: MINIO_PROD_ACCESS_KEY
+            secret_key_env: MINIO_PROD_SECRET_KEY
+            exclude_buckets: ["critical-*"]
+          - name: dev
+            endpoint: https://minio-dev.example.com
+            access_key_env: MINIO_DEV_ACCESS_KEY
+            secret_key_env: MINIO_DEV_SECRET_KEY
+    ports:
+      - "127.0.0.1:9090:9090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 90s
