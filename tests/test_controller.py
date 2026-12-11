@@ -1,0 +1,236 @@
+import collections
+import dataclasses
+import threading
+import unittest
+import xml.etree.ElementTree as ET
+
+from controller import (
+    ConfigError, Conflict, Metrics, Policy, S3Error, children, fingerprint,
+    load_config, new_root, parse_lifecycle, plan, reconcile_bucket, sweep, value,
+)
+
+P = Policy("noncurrent", 1, "guard-noncurrent")
+C = Policy("current", 30, "guard-current")
+
+
+def xml(*rules):
+    return parse_lifecycle(("<LifecycleConfiguration>" + "".join(rules) +
+                            "</LifecycleConfiguration>").encode())
+
+
+def rule(id, action, filter="", status="Enabled"):
+    return f"<Rule><ID>{id}</ID><Status>{status}</Status>{filter}{action}</Rule>"
+
+
+def noncurrent(days, keep=None):
+    k = "" if keep is None else f"<NewerNoncurrentVersions>{keep}</NewerNoncurrentVersions>"
+    return f"<NoncurrentVersionExpiration><NoncurrentDays>{days}</NoncurrentDays>{k}</NoncurrentVersionExpiration>"
+
+
+def current(days):
+    return f"<Expiration><Days>{days}</Days></Expiration>"
+
+
+def env(**extra):
+    return dict(MINIO_ENDPOINT="https://minio.example.test", MINIO_ACCESS_KEY="fake",
+                MINIO_SECRET_KEY="not-real", **extra)
+
+
+class FakeClient:
+    def __init__(self, root=None, version="Enabled"):
+        self.root = root if root is not None else new_root()
+        self.version = version
+        self.writes = 0
+        self.gets = 0
+    def list_buckets(self):
+        return ["example"]
+    def versioning(self, _):
+        return self.version
+    def lifecycle(self, _):
+        self.gets += 1
+        return ET.fromstring(ET.tostring(self.root))
+    def put(self, _, root):
+        self.writes += 1
+        self.root = root
+
+
+class PolicyTests(unittest.TestCase):
+    def test_create_and_idempotent(self):
+        result, changes = plan(new_root(), [P, C])
+        self.assertEqual(changes, [P.rule_id, C.rule_id])
+        self.assertEqual(plan(result, [P, C])[1], [])
+        self.assertEqual(len(children(result, "Rule")), 2)
+
+    def test_update_existing_other_id(self):
+        old = xml(rule("old", noncurrent(14)))
+        new, changed = plan(old, [P])
+        self.assertEqual(changed, ["old"])
+        self.assertEqual(value(children(new[0], P.action)[0], P.day_field), "1")
+        self.assertEqual(value(new[0], "ID"), "old")
+
+    def test_merge_and_deduplicate_with_other_actions(self):
+        marker = "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+        transition = "<Transition><Days>90</Days><StorageClass>WARM</StorageClass></Transition>"
+        old = xml(rule("primary", noncurrent(1) + transition),
+                  rule("scoped", noncurrent(90) + current(12), "<Filter><Prefix>logs/</Prefix></Filter>"),
+                  rule("duplicate", noncurrent(3)),
+                  rule("marker", marker))
+        new, changes = plan(old, [P])
+        self.assertEqual(set(changes), {"scoped", "duplicate"})
+        by_id = {value(r, "ID"): r for r in new}
+        self.assertEqual(set(by_id), {"primary", "scoped", "marker"})
+        self.assertEqual(fingerprint(by_id["primary"]), fingerprint(old[0]))
+        self.assertEqual(fingerprint(by_id["marker"]), fingerprint(old[3]))
+        self.assertEqual(value(children(by_id["scoped"], "Expiration")[0], "Days"), "12")
+        self.assertEqual(sum(len(children(r, P.action)) for r in new), 1)
+        self.assertEqual(plan(new, [P])[1], [])
+        self.assertEqual(len(old), 4, "input XML not mutated")
+
+    def test_scoped_only_replaced_without_losing_filter_of_other_action(self):
+        old = xml(rule("scoped", noncurrent(2) + current(99),
+                       "<Filter><Prefix>logs/</Prefix></Filter>"))
+        new, _ = plan(old, [P])
+        self.assertEqual(value(children(new[0], "Filter")[0], "Prefix"), "logs/")
+        self.assertEqual(value(children(new[0], "Expiration")[0], "Days"), "99")
+        self.assertEqual(value(new[1], "ID"), P.rule_id)
+
+    def test_disabled_rule_mixed_not_enabled(self):
+        old = xml(rule("disabled", noncurrent(1) + current(5), status="Disabled"))
+        new, _ = plan(old, [P])
+        self.assertEqual(value(new[0], "Status"), "Disabled")
+        self.assertEqual(len(children(new[0], P.action)), 0)
+        self.assertEqual(value(new[1], "Status"), "Enabled")
+
+    def test_newer_retention_removed(self):
+        new, _ = plan(xml(rule("old", noncurrent(1, 3))), [P])
+        self.assertFalse(children(children(new[0], P.action)[0], "NewerNoncurrentVersions"))
+
+    def test_current_preserves_delete_marker_and_scoped(self):
+        old = xml(rule("marker", "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"),
+                  rule("scoped", current(7), "<Filter><Prefix>tmp/</Prefix></Filter>"))
+        new, _ = plan(old, [C])
+        self.assertEqual(fingerprint(new[0]), fingerprint(old[0]))
+        self.assertEqual(fingerprint(new[1]), fingerprint(old[1]))
+        self.assertEqual(len(new), 3)
+
+    def test_rule_id_collision_fails_closed(self):
+        with self.assertRaises(Conflict):
+            plan(xml(rule(P.rule_id, current(7))), [P])
+
+    def test_preserve_unknown_minio_extension(self):
+        extension = "<AllVersionsExpiration><Days>90</Days><DeleteMarker>true</DeleteMarker></AllVersionsExpiration>"
+        old = xml(rule("extension", extension))
+        new, _ = plan(old, [P])
+        self.assertEqual(fingerprint(new[0]), fingerprint(old[0]))
+
+    def test_tag_filters_not_considered_global(self):
+        old = xml(rule("tagged", noncurrent(1), "<Filter><Tag><Key>a</Key><Value>b</Value></Tag></Filter>"))
+        new, _ = plan(old, [P])
+        self.assertEqual(len(new), 1)
+        self.assertEqual(value(new[0], "ID"), P.rule_id)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_default_safe(self):
+        c = load_config(env())
+        self.assertEqual(c.mode, "audit")
+        self.assertEqual(c.policies[0].days, 1)
+        self.assertEqual(c.policies[0].kind, "noncurrent")
+        self.assertEqual(c.expiration_scope, "versioned")
+
+    def test_yaml_env_precedence(self):
+        e = env(CONTROLLER_CONFIG_YAML="mode: enforce\npolicy:\n  expiration_days: 30\n  noncurrent_days: 5\n",
+                CONTROLLER_MODE="audit", CONTROLLER_NONCURRENT_DAYS="1")
+        c = load_config(e)
+        self.assertEqual(c.mode, "audit")
+        self.assertEqual({p.kind:p.days for p in c.policies}, {"current":30,"noncurrent":1})
+
+    def test_http_requires_explicit_opt_in(self):
+        e = env()
+        e["MINIO_ENDPOINT"] = "http://minio"
+        with self.assertRaises(ConfigError):
+            load_config(e)
+        e["CONTROLLER_ALLOW_INSECURE_HTTP"] = "true"
+        self.assertEqual(load_config(e).targets[0].endpoint, "http://minio")
+
+    def test_multi_target_yaml(self):
+        e = {
+            "CONTROLLER_CONFIG_YAML": """targets:
+  - name: one
+    endpoint: https://one.example
+    access_key_env: ONE_KEY
+    secret_key_env: ONE_SECRET
+  - name: two
+    endpoint: https://two.example
+    access_key_env: TWO_KEY
+    secret_key_env: TWO_SECRET
+""", "ONE_KEY":"one","ONE_SECRET":"secret1","TWO_KEY":"two","TWO_SECRET":"secret2"}
+        c = load_config(e)
+        self.assertEqual([x.name for x in c.targets], ["one","two"])
+        self.assertNotIn("secret1", repr(c))
+
+    def test_invalid_days(self):
+        with self.assertRaises(ConfigError):
+            load_config(env(CONTROLLER_NONCURRENT_DAYS="0"))
+
+
+class ReconcileTests(unittest.TestCase):
+    def test_audit_no_change(self):
+        c = load_config(env())
+        f = FakeClient()
+        self.assertEqual(reconcile_bucket(f, c, c.targets[0], "example"), "drift")
+        self.assertEqual(f.writes, 0)
+
+    def test_enforce_and_readback(self):
+        c = load_config(env(CONTROLLER_MODE="enforce"))
+        f = FakeClient()
+        self.assertEqual(reconcile_bucket(f,c,c.targets[0],"example"),"remediated")
+        self.assertEqual(f.writes, 1)
+        self.assertEqual(reconcile_bucket(f,c,c.targets[0],"example"),"compliant")
+        self.assertEqual(f.writes, 1)
+
+    def test_skip_unversioned_and_excluded(self):
+        c = load_config(env(CONTROLLER_EXCLUDE_BUCKETS="backup-*"))
+        f = FakeClient(version="")
+        self.assertEqual(reconcile_bucket(f,c,c.targets[0],"backup-a"),"excluded")
+        self.assertEqual(reconcile_bucket(f,c,c.targets[0],"ordinary"),"skipped")
+        self.assertEqual(f.gets,0)
+
+    def test_explicit_all_scope(self):
+        c = load_config(env(CONTROLLER_EXPIRATION_DAYS="30",CONTROLLER_EXPIRATION_SCOPE="all"))
+        f = FakeClient(version="")
+        self.assertEqual(reconcile_bucket(f,c,c.targets[0],"ordinary"),"drift")
+
+    def test_concurrent_change_not_overwritten(self):
+        class Racing(FakeClient):
+            def lifecycle(self, bucket):
+                if self.gets:
+                    self.root = xml(rule("race", current(30)))
+                return super().lifecycle(bucket)
+        f = Racing()
+        c = load_config(env(CONTROLLER_MODE="enforce"))
+        with self.assertRaises(Conflict):
+            reconcile_bucket(f,c,c.targets[0],"ordinary")
+        self.assertEqual(f.writes,0)
+
+    def test_read_error_no_write(self):
+        class Denied(FakeClient):
+            def lifecycle(self, _):
+                raise S3Error(403, "AccessDenied")
+        f = Denied()
+        c = load_config(env(CONTROLLER_MODE="enforce"))
+        with self.assertRaises(S3Error):
+            reconcile_bucket(f,c,c.targets[0],"ordinary")
+        self.assertEqual(f.writes,0)
+
+    def test_sweep_metrics_and_audit_exit(self):
+        c = load_config(env())
+        m = Metrics(c)
+        f = FakeClient()
+        self.assertEqual(sweep(c,m,threading.Event(),factory=lambda *_: f),2)
+        self.assertTrue(m.ready())
+        self.assertIn(b'status="drift"} 1', m.body())
+
+
+if __name__ == "__main__":
+    unittest.main()
