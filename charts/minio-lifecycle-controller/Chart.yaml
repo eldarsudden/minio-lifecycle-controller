@@ -1,0 +1,7 @@
+apiVersion: v2
+name: minio-lifecycle-controller
+description: Standalone MinIO bucket lifecycle policy reconciler
+version: 0.1.0
+appVersion: "0.1.0"
+type: application
+kubeVersion: ">=1.24.0-0"
