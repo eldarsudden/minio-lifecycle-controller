@@ -170,4 +170,9 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. Automatic registry publication is not configured. Build and push an image to your chosen registry before deploying the Helm chart. No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.1.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+
+```sh
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.1.0
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.1.0
+``` No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
