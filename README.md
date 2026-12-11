@@ -175,4 +175,6 @@ CI runs unit tests, validates the Helm chart and builds amd64/arm64 container im
 ```sh
 docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.1.0
 helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.1.0
-``` No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
+```
+
+No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
