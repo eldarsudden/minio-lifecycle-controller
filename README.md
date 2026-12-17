@@ -54,6 +54,204 @@ Set `CONTROLLER_EXPIRATION_DAYS=30`, for example, to enable the optional current
 
 Deploy with the [Helm chart](charts/minio-lifecycle-controller). It supports arbitrary non-root UIDs on OKD, a read-only filesystem, a single replica, existing Secrets, ENV/YAML configuration, health probes and an internal metrics Service. No special SCC or cluster RBAC is required.
 
+### 1. Add the Helm repository
+
+The chart is available as a classic Helm repository on GitHub Pages:
+
+```bash
+helm repo add minio-lifecycle https://eldarsudden.github.io/minio-lifecycle-controller/
+helm repo update
+helm search repo minio-lifecycle/minio-lifecycle-controller --versions
+```
+
+It is also available as an OCI chart at `oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller`.
+
+### 2. Create the credential Secret
+
+Use a dedicated MinIO service account with the [IAM permissions](#iam-permissions) below. Create the namespace and provision a Secret in that namespace using your secret-management tooling or a private environment file containing `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY` (and optionally `MINIO_SESSION_TOKEN`).
+
+```bash
+kubectl create namespace storage
+kubectl -n storage create secret generic minio-lifecycle-credentials \
+  --from-env-file=/secure/path/minio-credentials.env
+```
+
+Skip namespace creation if it already exists. The chart maps individual keys of existing Secrets through `envs.secretMappings`; it does not create credential Secrets. Do not commit credentials or pass them in Helm values.
+
+### 3. Configure and install
+
+Save the following as `values.yaml` (or use [values-singlecluster.yaml](examples/values-singlecluster.yaml)) and replace the endpoint and bucket patterns with your own. The endpoint must be the MinIO S3 API, not the web console.
+
+```yaml
+envs:
+  secretMappings:
+    MINIO_ACCESS_KEY:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_ACCESS_KEY
+    MINIO_SECRET_KEY:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_SECRET_KEY
+    MINIO_SESSION_TOKEN:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_SESSION_TOKEN
+      optional: true
+
+env:
+  MINIO_ENDPOINT: "https://minio.example.com"
+  MINIO_REGION: "us-east-1"
+  CONTROLLER_MODE: "audit"
+  CONTROLLER_INTERVAL_SECONDS: "300"
+  CONTROLLER_TIMEOUT_SECONDS: "30"
+  CONTROLLER_NONCURRENT_DAYS: "1"
+  CONTROLLER_EXPIRATION_DAYS: "off"
+  CONTROLLER_EXPIRATION_SCOPE: "versioned"
+  CONTROLLER_INCLUDE_BUCKETS: "*"
+  CONTROLLER_EXCLUDE_BUCKETS: "backups-*,velero-*,critical-*"
+
+metrics:
+  enabled: true
+  port: 9090
+  service:
+    enabled: true
+```
+
+In this example, the controller audits non-current versions with a one-day retention policy and does not manage current-object expiration. It scans enabled and suspended versioned buckets by default, excluding the listed patterns. For an internal HTTP-only S3 endpoint, explicitly opt in with `CONTROLLER_ALLOW_INSECURE_HTTP: "true"`; prefer HTTPS in production.
+
+Install or upgrade using the classic Helm repository:
+
+```bash
+helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
+  --version 0.2.0 --namespace storage -f values.yaml
+```
+
+Alternatively, use the same values with the OCI chart:
+
+```bash
+helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
+  --version 0.2.0 --namespace storage -f values.yaml
+```
+
+The packaged chart uses the matching container image release by default. Override `image.repository`, `image.tag`, and optionally `imagePullSecrets` if you mirror the image to a private registry.
+
+### 4. Check the audit and enable enforcement
+
+```bash
+kubectl -n storage rollout status deployment/lifecycle-minio-lifecycle-controller
+kubectl -n storage logs -f deployment/lifecycle-minio-lifecycle-controller
+```
+
+Readiness indicates that a complete sweep succeeded; audit drift alone is not a readiness failure. Review the audit results and verify the included buckets, retention policies, backups and object lock requirements.
+
+Only after approval of the lifecycle changes, grant `s3:PutLifecycleConfiguration` to the dedicated account, set `CONTROLLER_MODE: "enforce"` in your values file, and rerun the same Helm upgrade command. **Existing eligible object versions may be permanently deleted by MinIO after enforcement.** Disabling a controller policy or uninstalling the chart does not remove lifecycle rules already installed in MinIO.
+
+The deployment uses a single replica with the Recreate strategy. Do not run overlapping enforcing releases or other lifecycle writers against the same buckets.
+
+### Additional Helm options
+
+| Helm value | Purpose |
+| --- | --- |
+| `env` | Configuration variables from the [Configuration](#configuration) table |
+| `envs.secretMappings` | Map each environment variable to a specific key in an existing same-namespace Secret (`name`, `keyName`, optional `optional: true`) |
+| `env.CONTROLLER_CONFIG_YAML` | Multiline configuration, including multiple MinIO targets (see [example](#multiline-yaml-through-env)) |
+| `extraVolumes`, `extraVolumeMounts` | Read-only config or custom CA certificate mounts; set `MINIO_CA_FILE` for a custom CA |
+| `metrics.enabled` | Enable metrics and health/readiness probes (default: true) |
+| `metrics.service.enabled` | Enable the internal ClusterIP metrics Service (default: true) |
+| `resources`, `nodeSelector`, `tolerations`, `affinity` | Resource and scheduling configuration |
+
+### Multiple MinIO clusters (prod and dev)
+
+A single controller can reach several independent MinIO S3 endpoints. Use the ready-to-edit [values-multicluster.yaml](examples/values-multicluster.yaml) with one credential Secret per target. The `envs.secretMappings` syntax follows [Kafbat UI](https://github.com/kafbat/helm-charts/blob/main/charts/kafka-ui/values.yaml): each environment variable maps to a Secret `name` and `keyName`. The Secret key names may differ from the environment variable names. Only the referenced keys are injected. The optional session tokens may be absent.
+
+Create the Secrets in the controller's namespace from two separate private credential files (or provision them with your secret-management tooling):
+
+```bash
+kubectl -n storage create secret generic minio-prod-credentials \
+  --from-env-file=/secure/path/minio-prod.env
+kubectl -n storage create secret generic minio-dev-credentials \
+  --from-env-file=/secure/path/minio-dev.env
+```
+
+The complete Helm values are:
+
+```yaml
+# Map each environment variable to a key in an existing Secret.
+envs:
+  secretMappings:
+    PROD_MINIO_ACCESS_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_ACCESS_KEY
+    PROD_MINIO_SECRET_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_SECRET_KEY
+    PROD_MINIO_SESSION_TOKEN:
+      name: minio-prod-credentials
+      keyName: MINIO_SESSION_TOKEN
+      optional: true
+    DEV_MINIO_ACCESS_KEY:
+      name: minio-dev-credentials
+      keyName: MINIO_ACCESS_KEY
+    DEV_MINIO_SECRET_KEY:
+      name: minio-dev-credentials
+      keyName: MINIO_SECRET_KEY
+    DEV_MINIO_SESSION_TOKEN:
+      name: minio-dev-credentials
+      keyName: MINIO_SESSION_TOKEN
+      optional: true
+
+env:
+  CONTROLLER_CONFIG_YAML: |
+    mode: audit
+    interval_seconds: 300
+    timeout_seconds: 30
+    policy:
+      noncurrent_days: 1
+      expiration_days: "off"
+      expiration_scope: versioned
+      versioning_statuses: [Enabled, Suspended]
+    include_buckets: ["*"]
+    exclude_buckets: ["backups-*", "velero-*"]
+    targets:
+      - name: prod
+        endpoint: https://minio-prod.example.com
+        region: us-east-1
+        access_key_env: PROD_MINIO_ACCESS_KEY
+        secret_key_env: PROD_MINIO_SECRET_KEY
+        session_token_env: PROD_MINIO_SESSION_TOKEN
+        exclude_buckets: ["critical-*"]
+      - name: dev
+        endpoint: https://minio-dev.example.com
+        region: us-east-1
+        access_key_env: DEV_MINIO_ACCESS_KEY
+        secret_key_env: DEV_MINIO_SECRET_KEY
+        session_token_env: DEV_MINIO_SESSION_TOKEN
+        include_buckets: ["dev-*", "test-*"]
+
+metrics:
+  enabled: true
+  port: 9090
+  service:
+    enabled: true
+```
+
+Install or upgrade using the same Helm repository and the multi-cluster values file:
+
+```bash
+helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
+  --version 0.2.0 --namespace storage -f examples/values-multicluster.yaml
+```
+
+Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one day, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
+
+The global mode, interval, and lifecycle policy apply to every configured target. To enforce different retention periods or modes on different clusters, use separate, non-overlapping Helm releases. When switching from a single-target configuration, remove `env.MINIO_ENDPOINT` and any conflicting individual controller environment variables. When upgrading from chart 0.1.0, use `--reset-values` with a complete new values file: the old `existingSecret`, `envFrom` and `extraEnv` options have been removed. After reviewing audit results for **all** targets, set `mode: enforce` inside the YAML and rerun the upgrade only if the resulting lifecycle changes are intended.
+
+For more details, see the [chart README](charts/minio-lifecycle-controller/README.md) and [default values](charts/minio-lifecycle-controller/values.yaml).
+
+To uninstall the controller (without undoing existing MinIO lifecycle rules):
+
+```bash
+helm uninstall lifecycle --namespace storage
+```
+
 ## Configuration
 
 All settings can be supplied through environment variables. No config file is necessary. For one target:
@@ -170,11 +368,11 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.1.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.2.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
 
 ```sh
-docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.1.0
-helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.1.0
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.2.0
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.2.0
 ```
 
 No live MinIO deployment is needed for unit tests; perform a staging integration test before production.

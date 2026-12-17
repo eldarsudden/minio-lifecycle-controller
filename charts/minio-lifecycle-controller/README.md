@@ -2,18 +2,41 @@
 
 The chart runs one non-root replica using `Recreate`. No cluster API access, special SCC, persistent storage, or RBAC is required. OKD can assign an arbitrary namespace UID via its default restricted SCC. The image is read-only at runtime, all capabilities are dropped, and the metrics service is internal (ClusterIP). Do not start multiple enforcing releases covering the same buckets.
 
-Create a Secret containing your access and secret keys, preferably using your cluster's secret-management tooling. The chart references but does not create credential Secrets. For example, with a pre-existing Secret `minio-lifecycle-credentials` in the target namespace, and a published image (or your own image built from the Dockerfile):
+## Credentials
+
+Create a Secret containing your access and secret keys, preferably using your cluster's secret-management tooling. The chart references but does not create credential Secrets. Map environment variables to existing Secret keys with the Kafbat-style `envs.secretMappings` interface. For example, save this as `values.yaml`:
+
+```yaml
+envs:
+  secretMappings:
+    MINIO_ACCESS_KEY:
+      name: minio-lifecycle-credentials
+      keyName: access-key
+    MINIO_SECRET_KEY:
+      name: minio-lifecycle-credentials
+      keyName: secret-key
+    MINIO_SESSION_TOKEN:
+      name: minio-lifecycle-credentials
+      keyName: session-token
+      optional: true
+
+env:
+  MINIO_ENDPOINT: https://minio.example.com
+  CONTROLLER_MODE: audit
+```
+
+In this example, the Secret must contain `access-key` and `secret-key`; the `session-token` key is optional. Every mapping generates an individual Kubernetes `secretKeyRef`. The `name` and `keyName` fields are required for each entry, and `optional: true` allows a missing Secret/key for optional credentials. Do not define the same environment variable under `env` and `envs.secretMappings`.
 
 ```sh
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.1.0 \
-  --namespace storage --create-namespace \
-  --set existingSecret=minio-lifecycle-credentials \
-  --set env.MINIO_ENDPOINT=https://minio.example.com \
-  --set image.tag=v0.1.0
+  --version 0.2.0 --namespace storage --create-namespace -f values.yaml
 ```
 
-Version tags publish both the multi-platform Docker image and the matching OCI Helm chart to GHCR. The packaged chart defaults to the release image tag. You can also deploy the local source chart using `./charts/minio-lifecycle-controller` instead of the OCI URL (omit `--version`). Override `image.repository` and `image.tag` for internal registries. The controller defaults to audit if `env.CONTROLLER_MODE` is not set. Enable `enforce` only after observing audit output. For YAML config containing multiple targets, use `env.CONTROLLER_CONFIG_YAML` as a multiline string; do not specify conflicting individual controller ENV overrides or `MINIO_ENDPOINT`. Supply the target credentials via `existingSecret`, `envFrom`, or `extraEnv`.
+Version tags publish both the multi-platform Docker image and the matching OCI Helm chart to GHCR. The packaged chart defaults to the release image tag. You can also deploy the local source chart using `./charts/minio-lifecycle-controller` instead of the OCI URL (omit `--version`). Override `image.repository` and `image.tag` for internal registries. The controller defaults to audit if `env.CONTROLLER_MODE` is not set. Enable `enforce` only after observing audit output.
+
+For several MinIO endpoints, use `env.CONTROLLER_CONFIG_YAML` as a multiline string; do not specify conflicting individual controller ENV overrides or `MINIO_ENDPOINT`. See the complete [multi-cluster Helm values](../../examples/values-multicluster.yaml) and [installation instructions](../../README.md#multiple-minio-clusters-prod-and-dev).
+
+**Upgrading from 0.1.0:** `existingSecret`, `envFrom` and `extraEnv` have been removed. Migrate Secret references to `envs.secretMappings`, plain environment values to `env`, and pass a complete new values file using `--reset-values`.
 
 Use `metrics.enabled=false` to turn off metrics and probes; otherwise the chart configures both probes and port automatically. `metrics.service.enabled=false` disables the metrics Service without disabling probes. If metrics are enabled, check readiness after the first sweep. Custom CA files may be mounted using `extraVolumes` and `extraVolumeMounts`, and `MINIO_CA_FILE` configured in `env`.
 

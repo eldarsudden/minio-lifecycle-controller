@@ -1,0 +1,70 @@
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+from controller import load_config
+
+ROOT = Path(__file__).resolve().parents[1]
+CHART = ROOT / "charts/minio-lifecycle-controller"
+HELM = shutil.which("helm")
+
+
+@unittest.skipUnless(HELM, "Helm is not installed")
+class HelmSecretMappingTests(unittest.TestCase):
+    def render(self, *args, check=True):
+        return subprocess.run(
+            [HELM, "template", "lifecycle", str(CHART), *args],
+            capture_output=True, text=True, check=check,
+        )
+
+    def check_example(self, example, expected_targets):
+        values_path = ROOT / "examples" / example
+        values = yaml.safe_load(values_path.read_text())
+        documents = yaml.safe_load_all(self.render("-f", str(values_path)).stdout)
+        deployment = next(doc for doc in documents if doc["kind"] == "Deployment")
+        container = deployment["spec"]["template"]["spec"]["containers"][0]
+        entries = {entry["name"]: entry for entry in container["env"]}
+        self.assertEqual(len(entries), len(container["env"]))
+        self.assertNotIn("envFrom", container)
+        env = {name: entry["value"] for name, entry in entries.items() if "value" in entry}
+        for name, mapping in values["envs"]["secretMappings"].items():
+            expected = {"name": mapping["name"], "key": mapping["keyName"]}
+            if "optional" in mapping:
+                expected["optional"] = mapping["optional"]
+            self.assertEqual(entries[name]["valueFrom"]["secretKeyRef"], expected)
+            self.assertNotIn("value", entries[name])
+            if not mapping.get("optional"):
+                env[name] = "test-only-" + name
+        config = load_config(env)
+        self.assertEqual(config.mode, "audit")
+        self.assertEqual([target.name for target in config.targets], expected_targets)
+        self.assertTrue(all(target.session_token is None for target in config.targets))
+
+    def test_single_cluster(self):
+        self.check_example("values-singlecluster.yaml", ["minio"])
+
+    def test_multi_cluster(self):
+        self.check_example("values-multicluster.yaml", ["prod", "dev"])
+
+    def test_missing_required_key(self):
+        result = self.render("--set", "envs.secretMappings.MINIO_ACCESS_KEY.name=creds", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("keyName", result.stderr)
+
+    def test_conflicting_env(self):
+        result = self.render(
+            "--set", "env.MINIO_ACCESS_KEY=conflict",
+            "--set", "envs.secretMappings.MINIO_ACCESS_KEY.name=creds",
+            "--set", "envs.secretMappings.MINIO_ACCESS_KEY.keyName=access",
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("conflicts", result.stderr)
+
+    def test_legacy_value_rejected(self):
+        result = self.render("--set", "existingSecret=creds", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no longer supported", result.stderr)

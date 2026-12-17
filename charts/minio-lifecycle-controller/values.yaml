@@ -1,6 +1,6 @@
 image:
   repository: ghcr.io/eldarsudden/minio-lifecycle-controller
-  tag: "v0.1.0"
+  tag: "v0.2.0"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 # A single replica and Recreate avoid competing lifecycle writers.
@@ -16,12 +16,16 @@ env: {}
 #     mode: audit
 #     policy:
 #       noncurrent_days: 1
-# A preexisting Secret may contain MINIO_ACCESS_KEY, MINIO_SECRET_KEY, etc.
-existingSecret: ""
-# Additional ConfigMap/Secret references (Kubernetes envFrom syntax).
-envFrom: []
-# Explicit env valueFrom entries (Kubernetes env syntax); do not duplicate env keys.
-extraEnv: []
+# Map environment variables to individual keys of existing Kubernetes Secrets.
+envs:
+  secretMappings: {}
+    # MINIO_ACCESS_KEY:
+    #   name: minio-credentials
+    #   keyName: access-key
+    # MINIO_SESSION_TOKEN:
+    #   name: minio-credentials
+    #   keyName: session-token
+    #   optional: true
 # Optional CA certificate mounts or other read-only config volumes.
 extraVolumes: []
 extraVolumeMounts: []

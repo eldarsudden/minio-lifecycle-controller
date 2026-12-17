@@ -1,3 +1,8 @@
+{{- range $legacy := list "existingSecret" "envFrom" "extraEnv" -}}
+{{- if hasKey $.Values $legacy -}}
+{{- fail (printf "%s is no longer supported; use envs.secretMappings and env" $legacy) -}}
+{{- end -}}
+{{- end -}}
 {{- $name := printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
 {{- $labels := dict "app.kubernetes.io/name" .Chart.Name "app.kubernetes.io/instance" .Release.Name -}}
 apiVersion: apps/v1
@@ -59,19 +64,22 @@ spec:
               value: "0.0.0.0"
             - name: CONTROLLER_METRICS_PORT
               value: {{ ternary (.Values.metrics.port | toString) "0" .Values.metrics.enabled | quote }}
-            {{- with .Values.extraEnv }}
-            {{- toYaml . | nindent 12 }}
+            {{- range $key, $mapping := .Values.envs.secretMappings }}
+            {{- if or (hasKey ($.Values.env | default dict) $key) (eq $key "CONTROLLER_METRICS_HOST") (eq $key "CONTROLLER_METRICS_PORT") }}
+            {{- fail (printf "envs.secretMappings.%s conflicts with an existing environment variable" $key) }}
             {{- end }}
-          {{- if or .Values.existingSecret .Values.envFrom }}
-          envFrom:
-            {{- if .Values.existingSecret }}
-            - secretRef:
-                name: {{ .Values.existingSecret | quote }}
+            - name: {{ $key | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required (printf "Missing envs.secretMappings.%s.name" $key) $mapping.name | quote }}
+                  key: {{ required (printf "Missing envs.secretMappings.%s.keyName" $key) $mapping.keyName | quote }}
+                  {{- if hasKey $mapping "optional" }}
+                  {{- if not (kindIs "bool" $mapping.optional) }}
+                  {{- fail (printf "envs.secretMappings.%s.optional must be a boolean" $key) }}
+                  {{- end }}
+                  optional: {{ $mapping.optional }}
+                  {{- end }}
             {{- end }}
-            {{- with .Values.envFrom }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-          {{- end }}
           {{- if .Values.metrics.enabled }}
           ports:
             - name: metrics

@@ -1,0 +1,30 @@
+envs:
+  secretMappings:
+    MINIO_ACCESS_KEY:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_ACCESS_KEY
+    MINIO_SECRET_KEY:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_SECRET_KEY
+    MINIO_SESSION_TOKEN:
+      name: minio-lifecycle-credentials
+      keyName: MINIO_SESSION_TOKEN
+      optional: true
+
+env:
+  MINIO_ENDPOINT: "https://minio.example.com"
+  MINIO_REGION: "us-east-1"
+  CONTROLLER_MODE: "audit"
+  CONTROLLER_INTERVAL_SECONDS: "300"
+  CONTROLLER_TIMEOUT_SECONDS: "30"
+  CONTROLLER_NONCURRENT_DAYS: "1"
+  CONTROLLER_EXPIRATION_DAYS: "off"
+  CONTROLLER_EXPIRATION_SCOPE: "versioned"
+  CONTROLLER_INCLUDE_BUCKETS: "*"
+  CONTROLLER_EXCLUDE_BUCKETS: "backups-*,velero-*,critical-*"
+
+metrics:
+  enabled: true
+  port: 9090
+  service:
+    enabled: true
