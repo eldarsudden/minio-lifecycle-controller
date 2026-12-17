@@ -7,20 +7,12 @@ envs:
     PROD_MINIO_SECRET_KEY:
       name: minio-prod-credentials
       keyName: MINIO_SECRET_KEY
-    PROD_MINIO_SESSION_TOKEN:
-      name: minio-prod-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
     DEV_MINIO_ACCESS_KEY:
       name: minio-dev-credentials
       keyName: MINIO_ACCESS_KEY
     DEV_MINIO_SECRET_KEY:
       name: minio-dev-credentials
       keyName: MINIO_SECRET_KEY
-    DEV_MINIO_SESSION_TOKEN:
-      name: minio-dev-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
 
 env:
   CONTROLLER_CONFIG_YAML: |
@@ -40,14 +32,12 @@ env:
         region: us-east-1
         access_key_env: PROD_MINIO_ACCESS_KEY
         secret_key_env: PROD_MINIO_SECRET_KEY
-        session_token_env: PROD_MINIO_SESSION_TOKEN
         exclude_buckets: ["critical-*"]
       - name: dev
         endpoint: https://minio-dev.example.com
         region: us-east-1
         access_key_env: DEV_MINIO_ACCESS_KEY
         secret_key_env: DEV_MINIO_SECRET_KEY
-        session_token_env: DEV_MINIO_SESSION_TOKEN
         include_buckets: ["dev-*", "test-*"]
 
 metrics:

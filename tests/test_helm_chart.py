@@ -41,7 +41,8 @@ class HelmSecretMappingTests(unittest.TestCase):
         config = load_config(env)
         self.assertEqual(config.mode, "audit")
         self.assertEqual([target.name for target in config.targets], expected_targets)
-        self.assertTrue(all(target.session_token is None for target in config.targets))
+        self.assertEqual(len(values["envs"]["secretMappings"]), 2 * len(expected_targets))
+        self.assertTrue(all(target.access_key and target.secret_key for target in config.targets))
 
     def test_single_cluster(self):
         self.check_example("values-singlecluster.yaml", ["minio"])

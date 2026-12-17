@@ -278,7 +278,6 @@ class Target:
     endpoint: str
     access_key: str = dataclasses.field(repr=False)
     secret_key: str = dataclasses.field(repr=False)
-    session_token: str | None = dataclasses.field(default=None, repr=False)
     region: str = "us-east-1"
     ca_file: str | None = None
     exclude: tuple = ()
@@ -366,7 +365,7 @@ def load_config(env=None):
     names = set()
     for t in targets_raw:
         t = mapping(t, {"name", "endpoint", "access_key_env", "secret_key_env",
-                        "session_token_env", "region", "ca_file", "include_buckets",
+                        "region", "ca_file", "include_buckets",
                         "exclude_buckets", "allow_insecure_http"}, "target")
         name, endpoint = t.get("name"), t.get("endpoint")
         if not isinstance(name, str) or not name or name in names:
@@ -380,8 +379,7 @@ def load_config(env=None):
         if url.scheme == "http" and not bool_setting(t.get("allow_insecure_http", allow_http), "allow_insecure_http"):
             raise ConfigError(f"target {name}: HTTP requires explicit allow_insecure_http")
         access_env, secret_env = t.get("access_key_env", "MINIO_ACCESS_KEY"), t.get("secret_key_env", "MINIO_SECRET_KEY")
-        token_env = t.get("session_token_env", "MINIO_SESSION_TOKEN")
-        if not all(isinstance(x, str) and x for x in (access_env, secret_env, token_env)):
+        if not all(isinstance(x, str) and x for x in (access_env, secret_env)):
             raise ConfigError(f"target {name}: invalid credential ENV names")
         access, secret = e.get(access_env), e.get(secret_env)
         if not access or not secret:
@@ -389,7 +387,7 @@ def load_config(env=None):
         region = t.get("region", "us-east-1")
         if not isinstance(region, str) or not region:
             raise ConfigError(f"target {name}: invalid region")
-        targets.append(Target(name, endpoint.rstrip("/"), access, secret, e.get(token_env),
+        targets.append(Target(name, endpoint.rstrip("/"), access, secret,
                               region, t.get("ca_file"),
                               list_setting(t.get("exclude_buckets", []), "exclude_buckets"),
                               list_setting(t.get("include_buckets", ["*"]), "include_buckets")))
@@ -414,7 +412,7 @@ class S3:
     def __init__(self, target, timeout):
         from botocore.credentials import Credentials
         self.t, self.timeout = target, timeout
-        self.credentials = Credentials(target.access_key, target.secret_key, target.session_token)
+        self.credentials = Credentials(target.access_key, target.secret_key)
         self.opener = urllib.request.build_opener(
             NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=target.ca_file))
         )

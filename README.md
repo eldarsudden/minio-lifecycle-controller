@@ -68,7 +68,7 @@ It is also available as an OCI chart at `oci://ghcr.io/eldarsudden/charts/minio-
 
 ### 2. Create the credential Secret
 
-Use a dedicated MinIO service account with the [IAM permissions](#iam-permissions) below. Create the namespace and provision a Secret in that namespace using your secret-management tooling or a private environment file containing `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY` (and optionally `MINIO_SESSION_TOKEN`).
+Use a dedicated MinIO service account with the [IAM permissions](#iam-permissions) below. Create the namespace and provision a Secret in that namespace using your secret-management tooling or a private environment file containing `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`.
 
 ```bash
 kubectl create namespace storage
@@ -91,10 +91,6 @@ envs:
     MINIO_SECRET_KEY:
       name: minio-lifecycle-credentials
       keyName: MINIO_SECRET_KEY
-    MINIO_SESSION_TOKEN:
-      name: minio-lifecycle-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
 
 env:
   MINIO_ENDPOINT: "https://minio.example.com"
@@ -121,14 +117,14 @@ Install or upgrade using the classic Helm repository:
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.2.0 --namespace storage -f values.yaml
+  --version 0.3.0 --namespace storage -f values.yaml
 ```
 
 Alternatively, use the same values with the OCI chart:
 
 ```bash
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.2.0 --namespace storage -f values.yaml
+  --version 0.3.0 --namespace storage -f values.yaml
 ```
 
 The packaged chart uses the matching container image release by default. Override `image.repository`, `image.tag`, and optionally `imagePullSecrets` if you mirror the image to a private registry.
@@ -160,7 +156,7 @@ The deployment uses a single replica with the Recreate strategy. Do not run over
 
 ### Multiple MinIO clusters (prod and dev)
 
-A single controller can reach several independent MinIO S3 endpoints. Use the ready-to-edit [values-multicluster.yaml](examples/values-multicluster.yaml) with one credential Secret per target. The `envs.secretMappings` syntax follows [Kafbat UI](https://github.com/kafbat/helm-charts/blob/main/charts/kafka-ui/values.yaml): each environment variable maps to a Secret `name` and `keyName`. The Secret key names may differ from the environment variable names. Only the referenced keys are injected. The optional session tokens may be absent.
+A single controller can reach several independent MinIO S3 endpoints. Use the ready-to-edit [values-multicluster.yaml](examples/values-multicluster.yaml) with one credential Secret per target. The `envs.secretMappings` syntax follows [Kafbat UI](https://github.com/kafbat/helm-charts/blob/main/charts/kafka-ui/values.yaml): each environment variable maps to a Secret `name` and `keyName`. The Secret key names may differ from the environment variable names. Only the referenced keys are injected.
 
 Create the Secrets in the controller's namespace from two separate private credential files (or provision them with your secret-management tooling):
 
@@ -183,20 +179,12 @@ envs:
     PROD_MINIO_SECRET_KEY:
       name: minio-prod-credentials
       keyName: MINIO_SECRET_KEY
-    PROD_MINIO_SESSION_TOKEN:
-      name: minio-prod-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
     DEV_MINIO_ACCESS_KEY:
       name: minio-dev-credentials
       keyName: MINIO_ACCESS_KEY
     DEV_MINIO_SECRET_KEY:
       name: minio-dev-credentials
       keyName: MINIO_SECRET_KEY
-    DEV_MINIO_SESSION_TOKEN:
-      name: minio-dev-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
 
 env:
   CONTROLLER_CONFIG_YAML: |
@@ -216,14 +204,12 @@ env:
         region: us-east-1
         access_key_env: PROD_MINIO_ACCESS_KEY
         secret_key_env: PROD_MINIO_SECRET_KEY
-        session_token_env: PROD_MINIO_SESSION_TOKEN
         exclude_buckets: ["critical-*"]
       - name: dev
         endpoint: https://minio-dev.example.com
         region: us-east-1
         access_key_env: DEV_MINIO_ACCESS_KEY
         secret_key_env: DEV_MINIO_SECRET_KEY
-        session_token_env: DEV_MINIO_SESSION_TOKEN
         include_buckets: ["dev-*", "test-*"]
 
 metrics:
@@ -237,12 +223,12 @@ Install or upgrade using the same Helm repository and the multi-cluster values f
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.2.0 --namespace storage -f examples/values-multicluster.yaml
+  --version 0.3.0 --namespace storage -f examples/values-multicluster.yaml
 ```
 
 Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one day, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
 
-The global mode, interval, and lifecycle policy apply to every configured target. To enforce different retention periods or modes on different clusters, use separate, non-overlapping Helm releases. When switching from a single-target configuration, remove `env.MINIO_ENDPOINT` and any conflicting individual controller environment variables. When upgrading from chart 0.1.0, use `--reset-values` with a complete new values file: the old `existingSecret`, `envFrom` and `extraEnv` options have been removed. After reviewing audit results for **all** targets, set `mode: enforce` inside the YAML and rerun the upgrade only if the resulting lifecycle changes are intended.
+The global mode, interval, and lifecycle policy apply to every configured target. To enforce different retention periods or modes on different clusters, use separate, non-overlapping Helm releases. When switching from a single-target configuration, remove `env.MINIO_ENDPOINT` and any conflicting individual controller environment variables. When upgrading from chart 0.1.0, use `--reset-values` with a complete new values file: the old `existingSecret`, `envFrom` and `extraEnv` options have been removed. Chart 0.3.0 accepts Access Key and Secret Key only; when upgrading from earlier releases, pass the refreshed values file with `--reset-values`. After reviewing audit results for **all** targets, set `mode: enforce` inside the YAML and rerun the upgrade only if the resulting lifecycle changes are intended.
 
 For more details, see the [chart README](charts/minio-lifecycle-controller/README.md) and [default values](charts/minio-lifecycle-controller/values.yaml).
 
@@ -261,7 +247,6 @@ All settings can be supplied through environment variables. No config file is ne
 | MINIO_ENDPOINT | required | S3 API origin, e.g. https://minio.example.com |
 | MINIO_ACCESS_KEY | required | Access key |
 | MINIO_SECRET_KEY | required | Secret key |
-| MINIO_SESSION_TOKEN | unset | Optional STS session token |
 | MINIO_REGION | us-east-1 | Signing region |
 | MINIO_TARGET_NAME | minio | Target label |
 | MINIO_CA_FILE | unset | Path to custom trusted CA PEM, if needed |
@@ -310,7 +295,7 @@ environment:
         secret_key_env: DEV_SECRET_KEY
 ```
 
-The same content may optionally be read from a mounted file using `CONTROLLER_CONFIG_FILE`. File and YAML ENV are mutually exclusive. Individual controller ENV settings override YAML settings. Targets in YAML use explicitly named credential environment variables; a separate `MINIO_ENDPOINT` is mutually exclusive with the targets list. You can set target-specific `region`, `ca_file`, `session_token_env`, `allow_insecure_http`, and include/exclude glob lists. Global and target inclusion filters must both match; any matching exclusion wins.
+The same content may optionally be read from a mounted file using `CONTROLLER_CONFIG_FILE`. File and YAML ENV are mutually exclusive. Individual controller ENV settings override YAML settings. Targets in YAML use explicitly named credential environment variables; a separate `MINIO_ENDPOINT` is mutually exclusive with the targets list. You can set target-specific `region`, `ca_file`, `allow_insecure_http`, and include/exclude glob lists. Global and target inclusion filters must both match; any matching exclusion wins.
 
 No credentials are included in YAML examples or written to disk by the controller. Prefer a secret injection mechanism rather than exposing credentials in container inspection or committed config.
 
@@ -368,11 +353,11 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.2.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.3.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
 
 ```sh
-docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.2.0
-helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.2.0
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.3.0
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.3.0
 ```
 
 No live MinIO deployment is needed for unit tests; perform a staging integration test before production.

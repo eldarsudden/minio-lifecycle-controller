@@ -15,26 +15,24 @@ envs:
     MINIO_SECRET_KEY:
       name: minio-lifecycle-credentials
       keyName: secret-key
-    MINIO_SESSION_TOKEN:
-      name: minio-lifecycle-credentials
-      keyName: session-token
-      optional: true
 
 env:
   MINIO_ENDPOINT: https://minio.example.com
   CONTROLLER_MODE: audit
 ```
 
-In this example, the Secret must contain `access-key` and `secret-key`; the `session-token` key is optional. Every mapping generates an individual Kubernetes `secretKeyRef`. The `name` and `keyName` fields are required for each entry, and `optional: true` allows a missing Secret/key for optional credentials. Do not define the same environment variable under `env` and `envs.secretMappings`.
+In this example, the Secret must contain `access-key` and `secret-key`. Every mapping generates an individual Kubernetes `secretKeyRef`. The `name` and `keyName` fields are required for each entry, and `optional: true` allows a missing Secret/key for optional credentials. Do not define the same environment variable under `env` and `envs.secretMappings`.
 
 ```sh
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.2.0 --namespace storage --create-namespace -f values.yaml
+  --version 0.3.0 --namespace storage --create-namespace -f values.yaml
 ```
 
 Version tags publish both the multi-platform Docker image and the matching OCI Helm chart to GHCR. The packaged chart defaults to the release image tag. You can also deploy the local source chart using `./charts/minio-lifecycle-controller` instead of the OCI URL (omit `--version`). Override `image.repository` and `image.tag` for internal registries. The controller defaults to audit if `env.CONTROLLER_MODE` is not set. Enable `enforce` only after observing audit output.
 
 For several MinIO endpoints, use `env.CONTROLLER_CONFIG_YAML` as a multiline string; do not specify conflicting individual controller ENV overrides or `MINIO_ENDPOINT`. See the complete [multi-cluster Helm values](../../examples/values-multicluster.yaml) and [installation instructions](../../README.md#multiple-minio-clusters-prod-and-dev).
+
+**Upgrading to 0.3.0:** credentials use Access Key and Secret Key only. Use the updated examples and `--reset-values` with a complete values file.
 
 **Upgrading from 0.1.0:** `existingSecret`, `envFrom` and `extraEnv` have been removed. Migrate Secret references to `envs.secretMappings`, plain environment values to `env`, and pass a complete new values file using `--reset-values`.
 

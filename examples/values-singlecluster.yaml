@@ -6,10 +6,6 @@ envs:
     MINIO_SECRET_KEY:
       name: minio-lifecycle-credentials
       keyName: MINIO_SECRET_KEY
-    MINIO_SESSION_TOKEN:
-      name: minio-lifecycle-credentials
-      keyName: MINIO_SESSION_TOKEN
-      optional: true
 
 env:
   MINIO_ENDPOINT: "https://minio.example.com"

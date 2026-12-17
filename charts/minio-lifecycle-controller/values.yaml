@@ -1,6 +1,6 @@
 image:
   repository: ghcr.io/eldarsudden/minio-lifecycle-controller
-  tag: "v0.2.0"
+  tag: "v0.3.0"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 # A single replica and Recreate avoid competing lifecycle writers.
@@ -22,10 +22,9 @@ envs:
     # MINIO_ACCESS_KEY:
     #   name: minio-credentials
     #   keyName: access-key
-    # MINIO_SESSION_TOKEN:
+    # MINIO_SECRET_KEY:
     #   name: minio-credentials
-    #   keyName: session-token
-    #   optional: true
+    #   keyName: secret-key
 # Optional CA certificate mounts or other read-only config volumes.
 extraVolumes: []
 extraVolumeMounts: []
