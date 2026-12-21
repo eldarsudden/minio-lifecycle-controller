@@ -6,11 +6,11 @@ image:
 envs:
   secretMappings:
     PROD_MINIO_ACCESS_KEY:
-      name: minio-prod-credentials
-      keyName: MINIO_ACCESS_KEY
+      name: prod-minio
+      keyName: access-key
     PROD_MINIO_SECRET_KEY:
-      name: minio-prod-credentials
-      keyName: MINIO_SECRET_KEY
+      name: prod-minio
+      keyName: secret-key
 
 env:
   CONTROLLER_CONFIG_YAML: |
@@ -24,14 +24,17 @@ env:
         endpoint: https://minio-prod.example.com
         access_key_env: PROD_MINIO_ACCESS_KEY
         secret_key_env: PROD_MINIO_SECRET_KEY
-        ca_file: /etc/minio/tls/prod-ca.crt
+        ca_file: /etc/minio/tls/ca.crt
 
 # Optional for endpoints whose TLS certificate already has a trusted issuer:
 # remove these two sections and the target's ca_file in that case.
 extraVolumes:
   - name: minio-ca
     secret:
-      secretName: minio-ca
+      secretName: prod-minio
+      items:
+        - key: ca.crt
+          path: ca.crt
 
 extraVolumeMounts:
   - name: minio-ca

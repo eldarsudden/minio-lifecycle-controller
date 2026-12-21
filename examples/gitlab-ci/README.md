@@ -12,8 +12,7 @@ deploy/
   minio-lifecycle/
     values.yaml
     secrets/                         # Only encrypted .yaml/.yml files
-      minio-prod.secret.enc.yaml
-      minio-ca.secret.enc.yaml
+      prod-minio.secret.enc.yaml
 ```
 
 The job runs manually on protected branches or tags. The target namespace must already exist, and the kubeconfig account must have the permissions needed to apply Secrets and install the Helm release. The sample uses the existing 0.4.0 chart and container image from Nexus and starts in `audit` mode.
@@ -47,29 +46,43 @@ Protect sensitive variables and restrict deployments to protected refs and autho
 
 ## Prepare the Secrets before Helm
 
-The minimal example references two existing Secrets. Start from [`minio-prod.secret.yaml.example`](secret-templates/minio-prod.secret.yaml.example) and [`minio-ca-single.secret.yaml.example`](secret-templates/minio-ca-single.secret.yaml.example). Copy them to a protected temporary directory outside the deployment repository as `minio-prod.secret.yaml` and `minio-ca.secret.yaml`, respectively. Fill in the credentials and complete CA PEM bundle. For the alternative two-cluster example, also prepare [`minio-dev.secret.yaml.example`](secret-templates/minio-dev.secret.yaml.example) and use the two-CA template [`minio-ca.secret.yaml.example`](secret-templates/minio-ca.secret.yaml.example). If all endpoints already use trusted HTTPS certificates, omit the `minio-ca` Secret, `extraVolumes`, `extraVolumeMounts`, and the target `ca_file` entries.
+The minimal example references **one Secret per MinIO cluster**. Use [`prod-minio.secret.yaml.example`](secret-templates/prod-minio.secret.yaml.example) to create the PROD Secret, for example:
 
-Use your shared template's SOPS workflow to encrypt the filled manifests before committing them. For example, with SOPS installed and `SOPS_AGE_RECIPIENTS` set to the CI public age key(s):
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prod-minio
+  namespace: storage
+type: Opaque
+stringData:
+  access-key: REPLACE_WITH_PROD_ACCESS_KEY
+  secret-key: REPLACE_WITH_PROD_SECRET_KEY
+  ca.crt: |
+    REPLACE_WITH_PRODUCTION_CA_PEM_BUNDLE
+```
+
+Kubernetes Secret names must be lowercase DNS-compatible names, so use `prod-minio` rather than `PROD_MINIO`. The Helm `envs.secretMappings` entries point to that same Secret with different `keyName` values. The volume uses `secret.items` to expose **only** `ca.crt`; both credential keys are injected as environment variables, not mounted as files. If MinIO already has a trusted TLS certificate, omit the `ca.crt` key, volume, mount and target `ca_file`.
+
+Copy the placeholder manifest to a protected temporary directory outside the deployment repository as `prod-minio.secret.yaml`. Replace the placeholders with real credentials and the complete CA PEM bundle. Use your shared template's SOPS workflow to encrypt it before committing. For example, with SOPS installed and `SOPS_AGE_RECIPIENTS` set to the CI public age key(s):
 
 ```sh
 mkdir -p deploy/minio-lifecycle/secrets
-for name in minio-prod minio-ca; do
-  sops encrypt --age "$SOPS_AGE_RECIPIENTS" \
-    --encrypted-regex '^(data|stringData)$' \
-    --input-type yaml --output-type yaml \
-    "/secure/tmp/${name}.secret.yaml" \
-    > "deploy/minio-lifecycle/secrets/${name}.secret.enc.yaml"
-done
+sops encrypt --age "$SOPS_AGE_RECIPIENTS" \
+  --encrypted-regex '^(data|stringData)$' \
+  --input-type yaml --output-type yaml \
+  /secure/tmp/prod-minio.secret.yaml \
+  > deploy/minio-lifecycle/secrets/prod-minio.secret.enc.yaml
 ```
 
-For the two-cluster example add `minio-dev` to the list of filenames; for the minimal example without a custom CA omit `minio-ca`. Replace `/secure/tmp` with your protected local working directory and adjust the Secret namespaces and `HELM_NAMESPACE` together. Never put plaintext files or template placeholders in the `secrets/` directory: `SOPS_SECRETS_FILE` attempts to decrypt every top-level YAML file in it. Commit only the encrypted files and non-sensitive configuration.
+Replace `/secure/tmp` with your protected local working directory and adjust the Secret namespace and `HELM_NAMESPACE` together. For the alternative two-cluster example [`values.yaml`](values.yaml), use its matching [`minio-prod.secret.yaml.example`](secret-templates/minio-prod.secret.yaml.example), [`minio-dev.secret.yaml.example`](secret-templates/minio-dev.secret.yaml.example) and [`minio-ca.secret.yaml.example`](secret-templates/minio-ca.secret.yaml.example) instead, encrypting each in the same way. Never put plaintext files or template placeholders in the `secrets/` directory: `SOPS_SECRETS_FILE` attempts to decrypt every top-level YAML file in it. Commit only the encrypted files and non-sensitive configuration.
 
 ## How the CA is passed to the controller
 
 There are two independent HTTPS connections:
 
 - The GitLab runner uses `CA_CERT` with Helm's `--ca-file` to access the Nexus Helm repository. Kubernetes API trust comes from `KUBE_CONFIG`.
-- The controller uses the `minio-ca` Kubernetes Secret. The chart mounts it as `/etc/minio/tls` using `extraVolumes` and `extraVolumeMounts`; each target's `ca_file` points to its PEM file.
+- The minimal example uses the `prod-minio` Kubernetes Secret. The chart mounts only its `ca.crt` key at `/etc/minio/tls/ca.crt` using `extraVolumes` and `extraVolumeMounts`; the target's `ca_file` points to that file. The alternative full example has a separate `minio-ca` Secret.
 
 `HELM_CA_VALUE_KEY` is intentionally empty: this chart expects an existing mounted Secret, not a PEM body injected directly into a Helm value. Do not use `KUBE_MANIFESTS` for these required Secrets, since the template applies those manifests only after Helm has succeeded. `HELM_SECRETS_VALUES` is not necessary here; Helm receives public configuration and references to Secret keys, while SOPS handles the actual credentials and CA bundle. TLS verification remains enabled.
 
