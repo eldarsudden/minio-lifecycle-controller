@@ -149,7 +149,7 @@ The deployment uses a single replica with the Recreate strategy. Do not run over
 | `env` | Configuration variables from the [Configuration](#configuration) table |
 | `envs.secretMappings` | Map each environment variable to a specific key in an existing same-namespace Secret (`name`, `keyName`, optional `optional: true`) |
 | `env.CONTROLLER_CONFIG_YAML` | Multiline configuration, including multiple MinIO targets (see [example](#multiline-yaml-through-env)) |
-| `extraVolumes`, `extraVolumeMounts` | Read-only config or custom CA certificate mounts; set `MINIO_CA_FILE` for a custom CA |
+| `extraVolumes`, `extraVolumeMounts` | Read-only config or [custom CA certificate mounts](#custom-ca-certificate-tls) |
 | `metrics.enabled` | Enable metrics and health/readiness probes (default: true) |
 | `metrics.service.enabled` | Enable the internal ClusterIP metrics Service (default: true) |
 | `resources`, `nodeSelector`, `tolerations`, `affinity` | Resource and scheduling configuration |
@@ -230,6 +230,82 @@ Replace the example endpoints and bucket patterns first. Use the S3 API origins 
 The global mode, interval, and lifecycle policy apply to every configured target. To enforce different retention periods or modes on different clusters, use separate, non-overlapping Helm releases. When switching from a single-target configuration, remove `env.MINIO_ENDPOINT` and any conflicting individual controller environment variables. When upgrading from chart 0.1.0, use `--reset-values` with a complete new values file: the old `existingSecret`, `envFrom` and `extraEnv` options have been removed. Chart 0.3.0 accepts Access Key and Secret Key only; when upgrading from earlier releases, pass the refreshed values file with `--reset-values`. After reviewing audit results for **all** targets, set `mode: enforce` inside the YAML and rerun the upgrade only if the resulting lifecycle changes are intended.
 
 For more details, see the [chart README](charts/minio-lifecycle-controller/README.md) and [default values](charts/minio-lifecycle-controller/values.yaml).
+
+### Custom CA certificate (TLS)
+
+If a MinIO endpoint uses a private or internal certificate authority, mount its CA certificate (or PEM bundle) from an existing Kubernetes Secret. The Secret must be in the controller's namespace. `MINIO_CA_FILE` is a filesystem path inside the container, **not** the certificate contents; do not inject the PEM value through `envs.secretMappings`. If no CA file is configured, the controller uses the system trust store. A custom CA file supplies the trust bundle for that target, and TLS hostname and certificate validation remain enabled.
+
+#### Single MinIO cluster
+
+Create a Secret from the CA certificate in PEM format:
+
+```bash
+kubectl -n storage create secret generic minio-ca \
+  --from-file=ca.crt=./ca.crt
+```
+
+Merge these settings into your existing `values.yaml` (keep the endpoint, credential mappings and policy settings):
+
+```yaml
+env:
+  MINIO_CA_FILE: /etc/minio/tls/ca.crt
+
+extraVolumes:
+  - name: minio-ca
+    secret:
+      secretName: minio-ca
+
+extraVolumeMounts:
+  - name: minio-ca
+    mountPath: /etc/minio/tls
+    readOnly: true
+```
+
+The Secret key `ca.crt` is mounted as `/etc/minio/tls/ca.crt`. The chart references the existing Secret; it does not create it.
+
+#### Multiple MinIO clusters with different CAs
+
+Create one Secret containing both PEM files (if all targets use the same CA, the same mounted file can be reused):
+
+```bash
+kubectl -n storage create secret generic minio-multicluster-ca \
+  --from-file=prod-ca.crt=./prod-ca.crt \
+  --from-file=dev-ca.crt=./dev-ca.crt
+```
+
+Add these top-level sections to `values-multicluster.yaml`:
+
+```yaml
+extraVolumes:
+  - name: minio-ca
+    secret:
+      secretName: minio-multicluster-ca
+
+extraVolumeMounts:
+  - name: minio-ca
+    mountPath: /etc/minio/tls
+    readOnly: true
+```
+
+Inside the existing `env.CONTROLLER_CONFIG_YAML` block, add each target's `ca_file` as shown below. Leave its other settings, including the global lifecycle policy and bucket filters, intact. `MINIO_CA_FILE` is used only for single-target ENV configuration; in multi-target YAML use `ca_file` per target.
+
+```yaml
+targets:
+  - name: prod
+    endpoint: https://minio-prod.example.com
+    access_key_env: PROD_MINIO_ACCESS_KEY
+    secret_key_env: PROD_MINIO_SECRET_KEY
+    ca_file: /etc/minio/tls/prod-ca.crt
+  - name: dev
+    endpoint: https://minio-dev.example.com
+    access_key_env: DEV_MINIO_ACCESS_KEY
+    secret_key_env: DEV_MINIO_SECRET_KEY
+    ca_file: /etc/minio/tls/dev-ca.crt
+```
+
+Run the same Helm upgrade command with the updated values file and check readiness and logs. A missing Secret/key or an invalid/untrusted certificate prevents a successful connection. Use a PEM bundle containing the required CA chain, not a private key, and keep the HTTPS endpoint hostname consistent with the server certificate.
+
+### Uninstall
 
 To uninstall the controller (without undoing existing MinIO lifecycle rules):
 

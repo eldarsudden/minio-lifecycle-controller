@@ -38,7 +38,32 @@ For count-only non-current retention, set `env.CONTROLLER_NONCURRENT_DAYS: "off"
 
 **Upgrading from 0.1.0:** `existingSecret`, `envFrom` and `extraEnv` have been removed. Migrate Secret references to `envs.secretMappings`, plain environment values to `env`, and pass a complete new values file using `--reset-values`.
 
-Use `metrics.enabled=false` to turn off metrics and probes; otherwise the chart configures both probes and port automatically. `metrics.service.enabled=false` disables the metrics Service without disabling probes. If metrics are enabled, check readiness after the first sweep. Custom CA files may be mounted using `extraVolumes` and `extraVolumeMounts`, and `MINIO_CA_FILE` configured in `env`.
+Use `metrics.enabled=false` to turn off metrics and probes; otherwise the chart configures both probes and port automatically. `metrics.service.enabled=false` disables the metrics Service without disabling probes. If metrics are enabled, check readiness after the first sweep.
+
+## Custom CA certificate
+
+Create a Kubernetes Secret with the PEM CA certificate in the release namespace:
+
+```sh
+kubectl -n storage create secret generic minio-ca --from-file=ca.crt=./ca.crt
+```
+
+Merge the following into the existing Helm values:
+
+```yaml
+env:
+  MINIO_CA_FILE: /etc/minio/tls/ca.crt
+extraVolumes:
+  - name: minio-ca
+    secret:
+      secretName: minio-ca
+extraVolumeMounts:
+  - name: minio-ca
+    mountPath: /etc/minio/tls
+    readOnly: true
+```
+
+`MINIO_CA_FILE` is the path to the mounted file, not its contents. For multi-cluster YAML, set `ca_file` per target instead of `MINIO_CA_FILE`. See the [complete single- and multi-cluster CA examples](https://github.com/eldarsudden/minio-lifecycle-controller#custom-ca-certificate-tls). TLS verification remains enabled.
 
 ```sh
 helm lint ./charts/minio-lifecycle-controller
