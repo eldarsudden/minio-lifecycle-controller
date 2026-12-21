@@ -307,7 +307,7 @@ Run the same Helm upgrade command with the updated values file and check readine
 
 ### GitLab CI deployment through Nexus and SOPS
 
-Use the [GitLab CI deployment example](examples/gitlab-ci/README.md) with a shared `.helm-deploy` template. It installs the chart and image through Nexus, applies SOPS-encrypted MinIO credential and CA Secrets before Helm, and keeps normal Helm values free of credentials. The example includes a multi-cluster values file and separate TLS trust for Nexus and each MinIO target.
+Use the [GitLab CI deployment example](examples/gitlab-ci/README.md) with a shared `.helm-deploy` template. It installs the chart and image through Nexus, applies SOPS-encrypted MinIO credential and CA Secrets before Helm, and keeps normal Helm values free of credentials. Start with the [minimal values file](examples/gitlab-ci/values-minimal.yaml) for one target and one-day retention across all versioned buckets, or use the full multi-cluster example. Both support separate TLS trust for Nexus and MinIO.
 
 ### Uninstall
 

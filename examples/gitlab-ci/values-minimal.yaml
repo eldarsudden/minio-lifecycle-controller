@@ -1,0 +1,39 @@
+# Replace the Nexus Docker proxy and MinIO endpoint with your own.
+image:
+  repository: nexus.example.com:5001/eldarsudden/minio-lifecycle-controller
+  tag: v0.4.0
+
+envs:
+  secretMappings:
+    PROD_MINIO_ACCESS_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_ACCESS_KEY
+    PROD_MINIO_SECRET_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_SECRET_KEY
+
+env:
+  CONTROLLER_CONFIG_YAML: |
+    mode: audit
+    policy:
+      noncurrent_days: 1
+      noncurrent_versions: "off"
+      expiration_days: "off"
+    targets:
+      - name: prod
+        endpoint: https://minio-prod.example.com
+        access_key_env: PROD_MINIO_ACCESS_KEY
+        secret_key_env: PROD_MINIO_SECRET_KEY
+        ca_file: /etc/minio/tls/prod-ca.crt
+
+# Optional for endpoints whose TLS certificate already has a trusted issuer:
+# remove these two sections and the target's ca_file in that case.
+extraVolumes:
+  - name: minio-ca
+    secret:
+      secretName: minio-ca
+
+extraVolumeMounts:
+  - name: minio-ca
+    mountPath: /etc/minio/tls
+    readOnly: true

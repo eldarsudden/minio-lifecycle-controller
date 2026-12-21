@@ -4,7 +4,7 @@ This example uses a shared `.helm-deploy` job that accepts `NEXUS_HELM_REPO_URL`
 
 ## Deployment repository layout
 
-Copy [`.gitlab-ci.yml`](.gitlab-ci.yml) to the root of your GitLab deployment repository and [`values.yaml`](values.yaml) to `deploy/minio-lifecycle/values.yaml`. Replace the include's project/ref/file with the actual location of your shared CI template. Replace example Nexus URLs, MinIO endpoints, namespace, and bucket filters as needed.
+Copy [`.gitlab-ci.yml`](.gitlab-ci.yml) to the root of your GitLab deployment repository and [`values-minimal.yaml`](values-minimal.yaml) to `deploy/minio-lifecycle/values.yaml`. Replace the include's project/ref/file with the actual location of your shared CI template. Replace example Nexus URLs, MinIO endpoints, namespace, and bucket filters as needed.
 
 ```text
 .gitlab-ci.yml
@@ -13,11 +13,23 @@ deploy/
     values.yaml
     secrets/                         # Only encrypted .yaml/.yml files
       minio-prod.secret.enc.yaml
-      minio-dev.secret.enc.yaml
       minio-ca.secret.enc.yaml
 ```
 
 The job runs manually on protected branches or tags. The target namespace must already exist, and the kubeconfig account must have the permissions needed to apply Secrets and install the Helm release. The sample uses the existing 0.4.0 chart and container image from Nexus and starts in `audit` mode.
+
+## Minimal all-bucket retention policy
+
+The [minimal values file](values-minimal.yaml) starts with one `prod` endpoint and does not specify bucket filters. It covers every accessible bucket with versioning enabled or suspended. The shared policy applies to all entries under `targets` as more clusters are added:
+
+```yaml
+policy:
+  noncurrent_days: 1
+  noncurrent_versions: "off"
+  expiration_days: "off"
+```
+
+This makes all non-current versions eligible for expiration after one day, without a count limit or current-object expiration. The scanner performs removals asynchronously. The default configuration uses the `audit` mode; switch to `mode: enforce` only after reviewing the planned policy changes and confirming the data retention requirements. Previous versions may be irreversibly deleted once the policy is enforced. Add a new target with its own credential mapping (and CA if needed) when adding a cluster; the policy remains shared. For a more detailed, filtered two-cluster setup with count-based retention, see the alternative [`values.yaml`](values.yaml).
 
 ## GitLab CI/CD variables
 
@@ -35,13 +47,13 @@ Protect sensitive variables and restrict deployments to protected refs and autho
 
 ## Prepare the Secrets before Helm
 
-The example references three existing Secrets. Start from the placeholder files in [`secret-templates`](secret-templates/) and copy them to a protected temporary directory outside the deployment repository, removing the `.example` extension. Fill in the credentials and complete CA PEM bundles. If both clusters use the same CA, the two PEM files may contain the same bundle. If public HTTPS certificates are already trusted by the controller, omit the `minio-ca` Secret, `extraVolumes`, `extraVolumeMounts`, and both `ca_file` entries.
+The minimal example references two existing Secrets. Start from [`minio-prod.secret.yaml.example`](secret-templates/minio-prod.secret.yaml.example) and [`minio-ca-single.secret.yaml.example`](secret-templates/minio-ca-single.secret.yaml.example). Copy them to a protected temporary directory outside the deployment repository as `minio-prod.secret.yaml` and `minio-ca.secret.yaml`, respectively. Fill in the credentials and complete CA PEM bundle. For the alternative two-cluster example, also prepare [`minio-dev.secret.yaml.example`](secret-templates/minio-dev.secret.yaml.example) and use the two-CA template [`minio-ca.secret.yaml.example`](secret-templates/minio-ca.secret.yaml.example). If all endpoints already use trusted HTTPS certificates, omit the `minio-ca` Secret, `extraVolumes`, `extraVolumeMounts`, and the target `ca_file` entries.
 
 Use your shared template's SOPS workflow to encrypt the filled manifests before committing them. For example, with SOPS installed and `SOPS_AGE_RECIPIENTS` set to the CI public age key(s):
 
 ```sh
 mkdir -p deploy/minio-lifecycle/secrets
-for name in minio-prod minio-dev minio-ca; do
+for name in minio-prod minio-ca; do
   sops encrypt --age "$SOPS_AGE_RECIPIENTS" \
     --encrypted-regex '^(data|stringData)$' \
     --input-type yaml --output-type yaml \
@@ -50,7 +62,7 @@ for name in minio-prod minio-dev minio-ca; do
 done
 ```
 
-Replace `/secure/tmp` with your protected local working directory and adjust the Secret namespaces and `HELM_NAMESPACE` together. Never put plaintext files or template placeholders in the `secrets/` directory: `SOPS_SECRETS_FILE` attempts to decrypt every top-level YAML file in it. Commit only the encrypted files and non-sensitive configuration.
+For the two-cluster example add `minio-dev` to the list of filenames; for the minimal example without a custom CA omit `minio-ca`. Replace `/secure/tmp` with your protected local working directory and adjust the Secret namespaces and `HELM_NAMESPACE` together. Never put plaintext files or template placeholders in the `secrets/` directory: `SOPS_SECRETS_FILE` attempts to decrypt every top-level YAML file in it. Commit only the encrypted files and non-sensitive configuration.
 
 ## How the CA is passed to the controller
 
