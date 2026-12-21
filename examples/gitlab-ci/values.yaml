@@ -1,7 +1,7 @@
 # Docker proxy for GHCR; replace this host/port with your Nexus connector.
 image:
   repository: nexus.example.com:5001/eldarsudden/minio-lifecycle-controller
-  tag: v0.4.0
+  tag: v0.5.0
 
 # If your Nexus Docker registry needs authentication, reference a same-namespace
 # imagePullSecret that exists before Helm, for example:

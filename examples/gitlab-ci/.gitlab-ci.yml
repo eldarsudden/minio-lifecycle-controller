@@ -14,15 +14,15 @@ deploy:minio-lifecycle:
     NEXUS_HELM_REPO_URL: "https://nexus.example.com/repository/helm-minio-lifecycle/"
     HELM_RELEASE: "lifecycle"
     HELM_CHART: "minio-lifecycle-controller"
-    HELM_CHART_VERSION: "0.4.0"
+    HELM_CHART_VERSION: "0.5.0"
     HELM_NAMESPACE: "storage"
     HELM_TIMEOUT: "5m"
     HELM_VALUES: "deploy/minio-lifecycle/values.yaml"
     SOPS_SECRETS_FILE: "deploy/minio-lifecycle/secrets/"
-    # CA_CERT trusts Nexus; MinIO's CA is mounted from the SOPS Secret.
-    HELM_CA_VALUE_KEY: ""
-    # Credentials, imagePullSecrets (if needed), and the MinIO CA Secret
-    # must exist before Helm; don't create them in KUBE_MANIFESTS.
+    # CA_CERT is a PEM trust bundle for both Nexus and MinIO.
+    HELM_CA_VALUE_KEY: "caBundle"
+    # Credential Secrets and imagePullSecrets (if needed) must exist before Helm.
+    # The chart creates its CA ConfigMap from CA_CERT.
   rules:
     - if: '$CI_COMMIT_REF_PROTECTED == "true"'
       when: manual

@@ -1,4 +1,6 @@
+import hashlib
 import shutil
+import tempfile
 import subprocess
 import unittest
 from pathlib import Path
@@ -53,6 +55,53 @@ class HelmSecretMappingTests(unittest.TestCase):
 
     def test_multi_cluster(self):
         self.check_example("values-multicluster.yaml", ["prod", "dev"])
+
+    def test_ci_ca_bundle_mount_and_rollout(self):
+        bundle = "-----BEGIN CERTIFICATE-----\nTEST-PEM\n-----END CERTIFICATE-----\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            ca = Path(tmp) / "ca.crt"
+            ca.write_text(bundle)
+            result = self.render("-f", str(ROOT / "examples/gitlab-ci/values-ci-ca.yaml"),
+                                 "--set-file", f"caBundle={ca}")
+        docs = list(yaml.safe_load_all(result.stdout))
+        cm = next(doc for doc in docs if doc["kind"] == "ConfigMap")
+        deployment = next(doc for doc in docs if doc["kind"] == "Deployment")
+        pod = deployment["spec"]["template"]
+        self.assertEqual(cm["data"]["ca.crt"], bundle)
+        self.assertEqual(pod["metadata"]["annotations"]["checksum/ca-bundle"],
+                         hashlib.sha256(bundle.encode()).hexdigest())
+        self.assertEqual(pod["spec"]["volumes"], [{"name": "controller-ca-bundle",
+                         "configMap": {"name": cm["metadata"]["name"]}}])
+        container = pod["spec"]["containers"][0]
+        self.assertEqual(container["volumeMounts"], [{"name": "controller-ca-bundle",
+                         "mountPath": "/etc/minio/ca", "readOnly": True}])
+        env = {e["name"]: e.get("value", "test-only") for e in container["env"]}
+        cfg = load_config(env)
+        self.assertEqual(cfg.targets[0].ca_file, "/etc/minio/ca/ca.crt")
+        self.assertEqual(cfg.policies[0].days, 1)
+
+    def test_no_ca_bundle_preserves_secret_mount(self):
+        docs = list(yaml.safe_load_all(self.render("-f", str(ROOT / "examples/gitlab-ci/values-minimal.yaml")).stdout))
+        self.assertFalse(any(doc["kind"] == "ConfigMap" for doc in docs))
+        pod = next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"]["spec"]
+        self.assertEqual(pod["volumes"][0]["secret"]["secretName"], "prod-minio")
+        self.assertEqual(pod["volumes"][0]["secret"]["items"], [{"key": "ca.crt", "path": "ca.crt"}])
+
+    def test_ca_bundle_coexists_with_existing_secret_mount(self):
+        bundle = "-----BEGIN CERTIFICATE-----\nTEST-PEM\n-----END CERTIFICATE-----"
+        docs = list(yaml.safe_load_all(self.render("-f", str(ROOT / "examples/gitlab-ci/values-minimal.yaml"),
+                            "--set-string", f"caBundle={bundle}",
+                            "--set-string", "podAnnotations.example=kept").stdout))
+        pod = next(doc for doc in docs if doc["kind"] == "Deployment")["spec"]["template"]
+        self.assertEqual(pod["metadata"]["annotations"]["example"], "kept")
+        self.assertEqual({v["name"] for v in pod["spec"]["volumes"]}, {"controller-ca-bundle", "minio-ca"})
+        self.assertEqual({v["mountPath"] for v in pod["spec"]["containers"][0]["volumeMounts"]},
+                         {"/etc/minio/ca", "/etc/minio/tls"})
+
+    def test_ca_bundle_rejects_private_key(self):
+        result = self.render("--set-string", "caBundle=-----BEGIN PRIVATE KEY-----", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a private key", result.stderr)
 
     def test_missing_required_key(self):
         result = self.render("--set", "envs.secretMappings.MINIO_ACCESS_KEY.name=creds", check=False)

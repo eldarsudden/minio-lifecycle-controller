@@ -1,0 +1,29 @@
+# Replace the Nexus Docker proxy and MinIO endpoint with your own.
+image:
+  repository: nexus.example.com:5001/eldarsudden/minio-lifecycle-controller
+  tag: v0.5.0
+
+envs:
+  secretMappings:
+    PROD_MINIO_ACCESS_KEY:
+      name: prod-minio
+      keyName: access-key
+    PROD_MINIO_SECRET_KEY:
+      name: prod-minio
+      keyName: secret-key
+
+env:
+  CONTROLLER_CONFIG_YAML: |
+    mode: audit
+    policy:
+      noncurrent_days: 1
+      noncurrent_versions: "off"
+      expiration_days: "off"
+    targets:
+      - name: prod
+        endpoint: https://minio-prod.example.com
+        access_key_env: PROD_MINIO_ACCESS_KEY
+        secret_key_env: PROD_MINIO_SECRET_KEY
+        ca_file: /etc/minio/ca/ca.crt
+
+# caBundle is injected by CI using --set-file caBundle=$CA_CERT.

@@ -1,7 +1,7 @@
 # Replace the Nexus Docker proxy and MinIO endpoint with your own.
 image:
   repository: nexus.example.com:5001/eldarsudden/minio-lifecycle-controller
-  tag: v0.4.0
+  tag: v0.5.0
 
 envs:
   secretMappings:

@@ -117,14 +117,14 @@ Install or upgrade using the classic Helm repository:
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.4.0 --namespace storage -f values.yaml
+  --version 0.5.0 --namespace storage -f values.yaml
 ```
 
 Alternatively, use the same values with the OCI chart:
 
 ```bash
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.4.0 --namespace storage -f values.yaml
+  --version 0.5.0 --namespace storage -f values.yaml
 ```
 
 The packaged chart uses the matching container image release by default. Override `image.repository`, `image.tag`, and optionally `imagePullSecrets` if you mirror the image to a private registry.
@@ -149,6 +149,7 @@ The deployment uses a single replica with the Recreate strategy. Do not run over
 | `env` | Configuration variables from the [Configuration](#configuration) table |
 | `envs.secretMappings` | Map each environment variable to a specific key in an existing same-namespace Secret (`name`, `keyName`, optional `optional: true`) |
 | `env.CONTROLLER_CONFIG_YAML` | Multiline configuration, including multiple MinIO targets (see [example](#multiline-yaml-through-env)) |
+| `caBundle` | Optional PEM trust bundle mounted at `/etc/minio/ca/ca.crt` (supports Helm `--set-file`) |
 | `extraVolumes`, `extraVolumeMounts` | Read-only config or [custom CA certificate mounts](#custom-ca-certificate-tls) |
 | `metrics.enabled` | Enable metrics and health/readiness probes (default: true) |
 | `metrics.service.enabled` | Enable the internal ClusterIP metrics Service (default: true) |
@@ -222,7 +223,7 @@ Install or upgrade using the same Helm repository and the multi-cluster values f
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.4.0 --namespace storage -f examples/values-multicluster.yaml
+  --version 0.5.0 --namespace storage -f examples/values-multicluster.yaml
 ```
 
 Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one previous version per object, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
@@ -234,6 +235,18 @@ For more details, see the [chart README](charts/minio-lifecycle-controller/READM
 ### Custom CA certificate (TLS)
 
 If a MinIO endpoint uses a private or internal certificate authority, mount its CA certificate (or PEM bundle) from an existing Kubernetes Secret. The Secret must be in the controller's namespace. `MINIO_CA_FILE` is a filesystem path inside the container, **not** the certificate contents; do not inject the PEM value through `envs.secretMappings`. If no CA file is configured, the controller uses the system trust store. A custom CA file supplies the trust bundle for that target, and TLS hostname and certificate validation remain enabled.
+
+#### CA supplied by CI or Helm `--set-file`
+
+Starting with chart 0.5.0, you can pass the PEM CA bundle directly through the Helm `caBundle` value, without creating a CA Secret. The chart creates a ConfigMap and mounts its `ca.crt` read-only at `/etc/minio/ca/ca.crt`. A changed bundle triggers a controller rollout. Use `env.MINIO_CA_FILE: /etc/minio/ca/ca.crt` for a single ENV-configured endpoint, or `ca_file: /etc/minio/ca/ca.crt` in each relevant YAML target. For example:
+
+```bash
+helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
+  --version 0.5.0 --namespace storage -f values.yaml \
+  --set-file caBundle=./ca.crt
+```
+
+With the [GitLab CI example](examples/gitlab-ci/README.md), configure `CA_CERT` as a GitLab File variable and set `HELM_CA_VALUE_KEY: caBundle`. Use a PEM bundle that trusts both Nexus and the intended MinIO endpoints, as the shared template also passes the same file to Helm's `--ca-file`. Only put public CA certificates in this value, never private keys or credentials: Helm stores values in its release history and the chart creates a ConfigMap. Separate mounted Secrets are still supported for per-cluster CA bundles.
 
 #### Single MinIO cluster
 
@@ -307,7 +320,7 @@ Run the same Helm upgrade command with the updated values file and check readine
 
 ### GitLab CI deployment through Nexus and SOPS
 
-Use the [GitLab CI deployment example](examples/gitlab-ci/README.md) with a shared `.helm-deploy` template. It installs the chart and image through Nexus, applies SOPS-encrypted MinIO credential and CA Secrets before Helm, and keeps normal Helm values free of credentials. Start with the [minimal values file](examples/gitlab-ci/values-minimal.yaml) for one target and one-day retention across all versioned buckets, or use the full multi-cluster example. Both support separate TLS trust for Nexus and MinIO.
+Use the [GitLab CI deployment example](examples/gitlab-ci/README.md) with a shared `.helm-deploy` template. It installs the chart and image through Nexus, applies SOPS-encrypted MinIO credential Secrets before Helm, mounts the CA bundle supplied by CI (or by an existing Secret), and keeps normal Helm values free of credentials. Start with the [CI-provided CA values file](examples/gitlab-ci/values-ci-ca.yaml) for one target and one-day retention across all versioned buckets, or use the Secret-mounted minimal values or full multi-cluster example.
 
 ### Uninstall
 
@@ -474,11 +487,11 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.4.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.5.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
 
 ```sh
-docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.4.0
-helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.4.0
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.5.0
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.5.0
 ```
 
 No live MinIO deployment is needed for unit tests; perform a staging integration test before production.

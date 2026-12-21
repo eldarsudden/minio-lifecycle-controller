@@ -25,7 +25,7 @@ In this example, the Secret must contain `access-key` and `secret-key`. Every ma
 
 ```sh
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.4.0 --namespace storage --create-namespace -f values.yaml
+  --version 0.5.0 --namespace storage --create-namespace -f values.yaml
 ```
 
 Version tags publish both the multi-platform Docker image and the matching OCI Helm chart to GHCR. The packaged chart defaults to the release image tag. You can also deploy the local source chart using `./charts/minio-lifecycle-controller` instead of the OCI URL (omit `--version`). Override `image.repository` and `image.tag` for internal registries. The controller defaults to audit if `env.CONTROLLER_MODE` is not set. Enable `enforce` only after observing audit output.
@@ -41,6 +41,10 @@ For count-only non-current retention, set `env.CONTROLLER_NONCURRENT_DAYS: "off"
 Use `metrics.enabled=false` to turn off metrics and probes; otherwise the chart configures both probes and port automatically. `metrics.service.enabled=false` disables the metrics Service without disabling probes. If metrics are enabled, check readiness after the first sweep.
 
 ## Custom CA certificate
+
+Set `caBundle` to a PEM CA bundle, e.g. `--set-file caBundle=./ca.crt`. The chart creates a ConfigMap, mounts `/etc/minio/ca/ca.crt` read-only, and rolls out the Pod when the bundle changes. Set `env.MINIO_CA_FILE` or target `ca_file` to that path. With the shared GitLab CI template, use `CA_CERT` (File variable) and `HELM_CA_VALUE_KEY: caBundle`. Pass public CA certificates only, never private keys.
+
+Alternatively, use an existing Secret:
 
 Create a Kubernetes Secret with the PEM CA certificate in the release namespace:
 
