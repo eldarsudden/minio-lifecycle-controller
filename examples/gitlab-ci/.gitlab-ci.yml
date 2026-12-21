@@ -1,0 +1,28 @@
+# Copy this file to the root of your GitLab deployment repository.
+# Replace the include with the repository, ref and file of your shared template.
+include:
+  - project: "your-group/ci-templates"
+    ref: "your-template-release-tag"
+    file: "/helm-deploy.yml"
+
+stages:
+  - deploy
+
+deploy:minio-lifecycle:
+  extends: .helm-deploy
+  variables:
+    NEXUS_HELM_REPO_URL: "https://nexus.example.com/repository/helm-minio-lifecycle/"
+    HELM_RELEASE: "lifecycle"
+    HELM_CHART: "minio-lifecycle-controller"
+    HELM_CHART_VERSION: "0.4.0"
+    HELM_NAMESPACE: "storage"
+    HELM_TIMEOUT: "5m"
+    HELM_VALUES: "deploy/minio-lifecycle/values.yaml"
+    SOPS_SECRETS_FILE: "deploy/minio-lifecycle/secrets/"
+    # CA_CERT trusts Nexus; MinIO's CA is mounted from the SOPS Secret.
+    HELM_CA_VALUE_KEY: ""
+    # Credentials, imagePullSecrets (if needed), and the MinIO CA Secret
+    # must exist before Helm; don't create them in KUBE_MANIFESTS.
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual

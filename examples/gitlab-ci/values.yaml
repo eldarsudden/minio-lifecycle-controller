@@ -1,0 +1,68 @@
+# Docker proxy for GHCR; replace this host/port with your Nexus connector.
+image:
+  repository: nexus.example.com:5001/eldarsudden/minio-lifecycle-controller
+  tag: v0.4.0
+
+# If your Nexus Docker registry needs authentication, reference a same-namespace
+# imagePullSecret that exists before Helm, for example:
+# imagePullSecrets:
+#   - name: nexus-docker-credentials
+
+# Map each environment variable to a key in an existing Secret.
+envs:
+  secretMappings:
+    PROD_MINIO_ACCESS_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_ACCESS_KEY
+    PROD_MINIO_SECRET_KEY:
+      name: minio-prod-credentials
+      keyName: MINIO_SECRET_KEY
+    DEV_MINIO_ACCESS_KEY:
+      name: minio-dev-credentials
+      keyName: MINIO_ACCESS_KEY
+    DEV_MINIO_SECRET_KEY:
+      name: minio-dev-credentials
+      keyName: MINIO_SECRET_KEY
+
+env:
+  CONTROLLER_CONFIG_YAML: |
+    mode: audit
+    interval_seconds: 300
+    timeout_seconds: 30
+    policy:
+      noncurrent_days: "off"
+      noncurrent_versions: 1
+      expiration_days: "off"
+      expiration_scope: versioned
+      versioning_statuses: [Enabled, Suspended]
+    include_buckets: ["*"]
+    exclude_buckets: ["backups-*", "velero-*"]
+    targets:
+      - name: prod
+        endpoint: https://minio-prod.example.com
+        access_key_env: PROD_MINIO_ACCESS_KEY
+        secret_key_env: PROD_MINIO_SECRET_KEY
+        ca_file: /etc/minio/tls/prod-ca.crt
+        exclude_buckets: ["critical-*"]
+      - name: dev
+        endpoint: https://minio-dev.example.com
+        access_key_env: DEV_MINIO_ACCESS_KEY
+        secret_key_env: DEV_MINIO_SECRET_KEY
+        ca_file: /etc/minio/tls/dev-ca.crt
+        include_buckets: ["dev-*", "test-*"]
+
+metrics:
+  enabled: true
+  port: 9090
+  service:
+    enabled: true
+
+extraVolumes:
+  - name: minio-ca
+    secret:
+      secretName: minio-ca
+
+extraVolumeMounts:
+  - name: minio-ca
+    mountPath: /etc/minio/tls
+    readOnly: true

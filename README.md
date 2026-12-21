@@ -305,6 +305,10 @@ targets:
 
 Run the same Helm upgrade command with the updated values file and check readiness and logs. A missing Secret/key or an invalid/untrusted certificate prevents a successful connection. Use a PEM bundle containing the required CA chain, not a private key, and keep the HTTPS endpoint hostname consistent with the server certificate.
 
+### GitLab CI deployment through Nexus and SOPS
+
+Use the [GitLab CI deployment example](examples/gitlab-ci/README.md) with a shared `.helm-deploy` template. It installs the chart and image through Nexus, applies SOPS-encrypted MinIO credential and CA Secrets before Helm, and keeps normal Helm values free of credentials. The example includes a multi-cluster values file and separate TLS trust for Nexus and each MinIO target.
+
 ### Uninstall
 
 To uninstall the controller (without undoing existing MinIO lifecycle rules):
