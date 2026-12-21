@@ -44,6 +44,7 @@ class HelmSecretMappingTests(unittest.TestCase):
         self.assertIsNone(config.policies[0].days)
         self.assertEqual(config.policies[0].versions, 1)
         self.assertEqual([target.name for target in config.targets], expected_targets)
+        self.assertTrue(all(target.region == "us-east-1" for target in config.targets))
         self.assertEqual(len(values["envs"]["secretMappings"]), 2 * len(expected_targets))
         self.assertTrue(all(target.access_key and target.secret_key for target in config.targets))
 

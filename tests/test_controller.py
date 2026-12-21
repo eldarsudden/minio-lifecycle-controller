@@ -176,6 +176,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c.policies[0].days, 1)
         self.assertEqual(c.policies[0].kind, "noncurrent")
         self.assertEqual(c.expiration_scope, "versioned")
+        self.assertEqual(c.targets[0].region, "us-east-1")
 
     def test_yaml_env_precedence(self):
         e = env(CONTROLLER_CONFIG_YAML="mode: enforce\npolicy:\n  expiration_days: 30\n  noncurrent_days: 5\n",

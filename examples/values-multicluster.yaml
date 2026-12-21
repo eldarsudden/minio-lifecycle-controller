@@ -30,13 +30,11 @@ env:
     targets:
       - name: prod
         endpoint: https://minio-prod.example.com
-        region: us-east-1
         access_key_env: PROD_MINIO_ACCESS_KEY
         secret_key_env: PROD_MINIO_SECRET_KEY
         exclude_buckets: ["critical-*"]
       - name: dev
         endpoint: https://minio-dev.example.com
-        region: us-east-1
         access_key_env: DEV_MINIO_ACCESS_KEY
         secret_key_env: DEV_MINIO_SECRET_KEY
         include_buckets: ["dev-*", "test-*"]

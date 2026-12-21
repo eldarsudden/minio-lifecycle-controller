@@ -9,7 +9,6 @@ envs:
 
 env:
   MINIO_ENDPOINT: "https://minio.example.com"
-  MINIO_REGION: "us-east-1"
   CONTROLLER_MODE: "audit"
   CONTROLLER_INTERVAL_SECONDS: "300"
   CONTROLLER_TIMEOUT_SECONDS: "30"

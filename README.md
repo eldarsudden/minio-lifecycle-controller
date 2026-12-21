@@ -94,7 +94,6 @@ envs:
 
 env:
   MINIO_ENDPOINT: "https://minio.example.com"
-  MINIO_REGION: "us-east-1"
   CONTROLLER_MODE: "audit"
   CONTROLLER_INTERVAL_SECONDS: "300"
   CONTROLLER_TIMEOUT_SECONDS: "30"
@@ -203,13 +202,11 @@ env:
     targets:
       - name: prod
         endpoint: https://minio-prod.example.com
-        region: us-east-1
         access_key_env: PROD_MINIO_ACCESS_KEY
         secret_key_env: PROD_MINIO_SECRET_KEY
         exclude_buckets: ["critical-*"]
       - name: dev
         endpoint: https://minio-dev.example.com
-        region: us-east-1
         access_key_env: DEV_MINIO_ACCESS_KEY
         secret_key_env: DEV_MINIO_SECRET_KEY
         include_buckets: ["dev-*", "test-*"]
@@ -249,7 +246,7 @@ All settings can be supplied through environment variables. No config file is ne
 | MINIO_ENDPOINT | required | S3 API origin, e.g. https://minio.example.com |
 | MINIO_ACCESS_KEY | required | Access key |
 | MINIO_SECRET_KEY | required | Secret key |
-| MINIO_REGION | us-east-1 | Signing region |
+| MINIO_REGION | us-east-1 | Optional S3 signing region; override only if MinIO is configured differently |
 | MINIO_TARGET_NAME | minio | Target label |
 | MINIO_CA_FILE | unset | Path to custom trusted CA PEM, if needed |
 | CONTROLLER_MODE | audit | audit or enforce |
@@ -339,7 +336,7 @@ environment:
         secret_key_env: DEV_SECRET_KEY
 ```
 
-The same content may optionally be read from a mounted file using `CONTROLLER_CONFIG_FILE`. File and YAML ENV are mutually exclusive. Individual controller ENV settings override YAML settings. Targets in YAML use explicitly named credential environment variables; a separate `MINIO_ENDPOINT` is mutually exclusive with the targets list. You can set target-specific `region`, `ca_file`, `allow_insecure_http`, and include/exclude glob lists. Global and target inclusion filters must both match; any matching exclusion wins.
+The same content may optionally be read from a mounted file using `CONTROLLER_CONFIG_FILE`. File and YAML ENV are mutually exclusive. Individual controller ENV settings override YAML settings. Targets in YAML use explicitly named credential environment variables; a separate `MINIO_ENDPOINT` is mutually exclusive with the targets list. Each target defaults to the S3 signing region `us-east-1`. Set a target-specific `region` only if that MinIO server uses a different region. You can also set `ca_file`, `allow_insecure_http`, and include/exclude glob lists. Global and target inclusion filters must both match; any matching exclusion wins.
 
 No credentials are included in YAML examples or written to disk by the controller. Prefer a secret injection mechanism rather than exposing credentials in container inspection or committed config.
 
