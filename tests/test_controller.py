@@ -105,6 +105,45 @@ class PolicyTests(unittest.TestCase):
         new, _ = plan(xml(rule("old", noncurrent(1, 3))), [P])
         self.assertFalse(children(children(new[0], P.action)[0], "NewerNoncurrentVersions"))
 
+    def test_count_only_rule_and_readback(self):
+        policy = Policy("noncurrent", None, "guard-noncurrent", 1)
+        result, changes = plan(new_root(), [policy])
+        action = children(result[0], policy.action)[0]
+        self.assertEqual(changes, [policy.rule_id])
+        self.assertFalse(children(action, "NoncurrentDays"))
+        self.assertEqual(value(action, "NewerNoncurrentVersions"), "1")
+        self.assertEqual(plan(result, [policy])[1], [])
+        # MinIO can normalize an absent day limit to zero on readback.
+        self.assertEqual(plan(xml(rule("old", noncurrent(0, 1))), [policy])[1], [])
+
+    def test_both_limits_in_one_action(self):
+        policy = Policy("noncurrent", 7, "guard-noncurrent", 3)
+        result, changes = plan(xml(rule("old", noncurrent(1, 5))), [policy])
+        action = children(result[0], policy.action)[0]
+        self.assertEqual(changes, ["old"])
+        self.assertEqual(value(action, "NoncurrentDays"), "7")
+        self.assertEqual(value(action, "NewerNoncurrentVersions"), "3")
+        self.assertEqual(plan(result, [policy])[1], [])
+
+    def test_count_only_replaces_age_and_deduplicates(self):
+        policy = Policy("noncurrent", None, "guard-noncurrent", 1)
+        old = xml(rule("old", noncurrent(7)),
+                  rule("scoped", noncurrent(2, 3) + current(12), "<Filter><Prefix>logs/</Prefix></Filter>"))
+        result, changes = plan(old, [policy])
+        self.assertEqual(set(changes), {"old", "scoped"})
+        action = children(result[0], policy.action)[0]
+        self.assertFalse(children(action, "NoncurrentDays"))
+        self.assertEqual(value(action, "NewerNoncurrentVersions"), "1")
+        self.assertEqual(value(children(result[1], "Expiration")[0], "Days"), "12")
+        self.assertEqual(plan(result, [policy])[1], [])
+
+    def test_duplicate_count_fields_reconciled(self):
+        policy = Policy("noncurrent", None, "guard-noncurrent", 1)
+        action = "<NoncurrentVersionExpiration><NewerNoncurrentVersions>1</NewerNoncurrentVersions><NewerNoncurrentVersions>2</NewerNoncurrentVersions></NoncurrentVersionExpiration>"
+        result, changes = plan(xml(rule("old", action)), [policy])
+        self.assertEqual(changes, ["old"])
+        self.assertEqual(len(children(children(result[0], policy.action)[0], "NewerNoncurrentVersions")), 1)
+
     def test_current_preserves_delete_marker_and_scoped(self):
         old = xml(rule("marker", "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"),
                   rule("scoped", current(7), "<Filter><Prefix>tmp/</Prefix></Filter>"))
@@ -169,6 +208,35 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([x.name for x in c.targets], ["one","two"])
         self.assertNotIn("secret1", repr(c))
 
+    def test_count_only_configuration(self):
+        for extra in ({"CONTROLLER_NONCURRENT_VERSIONS": "1"},
+                      {"CONTROLLER_CONFIG_YAML": "policy:\n  noncurrent_versions: 1\n"},
+                      {"CONTROLLER_NONCURRENT_VERSIONS": "1", "CONTROLLER_NONCURRENT_DAYS": "off"}):
+            with self.subTest(extra=extra):
+                c = load_config(env(**extra))
+                self.assertEqual(len(c.policies), 1)
+                self.assertIsNone(c.policies[0].days)
+                self.assertEqual(c.policies[0].versions, 1)
+
+    def test_combined_limits_and_env_precedence(self):
+        c = load_config(env(CONTROLLER_CONFIG_YAML="policy:\n  noncurrent_days: 7\n  noncurrent_versions: 3\n",
+                            CONTROLLER_NONCURRENT_VERSIONS="1"))
+        self.assertEqual((c.policies[0].days, c.policies[0].versions), (7, 1))
+
+    def test_disabled_count_preserves_default_and_disabled_policy(self):
+        c = load_config(env(CONTROLLER_NONCURRENT_VERSIONS="off"))
+        self.assertEqual((c.policies[0].days, c.policies[0].versions), (1, None))
+        c = load_config(env(CONTROLLER_NONCURRENT_VERSIONS="off", CONTROLLER_NONCURRENT_DAYS="off",
+                            CONTROLLER_EXPIRATION_DAYS="30"))
+        self.assertEqual([p.kind for p in c.policies], ["current"])
+        with self.assertRaises(ConfigError):
+            load_config(env(CONTROLLER_NONCURRENT_DAYS="off", CONTROLLER_NONCURRENT_VERSIONS="off"))
+
+    def test_invalid_version_counts(self):
+        for invalid in ("0", "-1", "101", "1.5", "true"):
+            with self.subTest(invalid=invalid), self.assertRaises(ConfigError):
+                load_config(env(CONTROLLER_NONCURRENT_VERSIONS=invalid))
+
     def test_invalid_days(self):
         with self.assertRaises(ConfigError):
             load_config(env(CONTROLLER_NONCURRENT_DAYS="0"))
@@ -187,6 +255,17 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(reconcile_bucket(f,c,c.targets[0],"example"),"remediated")
         self.assertEqual(f.writes, 1)
         self.assertEqual(reconcile_bucket(f,c,c.targets[0],"example"),"compliant")
+        self.assertEqual(f.writes, 1)
+
+    def test_count_policy_audit_and_enforce(self):
+        e = env(CONTROLLER_NONCURRENT_VERSIONS="1")
+        f = FakeClient(xml(rule("old", noncurrent(7))))
+        c = load_config(e)
+        self.assertEqual(reconcile_bucket(f, c, c.targets[0], "example"), "drift")
+        self.assertEqual(f.writes, 0)
+        c = load_config(dict(e, CONTROLLER_MODE="enforce"))
+        self.assertEqual(reconcile_bucket(f, c, c.targets[0], "example"), "remediated")
+        self.assertEqual(reconcile_bucket(f, c, c.targets[0], "example"), "compliant")
         self.assertEqual(f.writes, 1)
 
     def test_skip_unversioned_and_excluded(self):

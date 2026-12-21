@@ -98,8 +98,9 @@ def unrestricted(rule):
 @dataclasses.dataclass(frozen=True)
 class Policy:
     kind: str
-    days: int
+    days: int | None
     rule_id: str
+    versions: int | None = None
 
     @property
     def action(self):
@@ -117,20 +118,29 @@ def matches(rule, policy):
     if len(actions) != 1:
         return False
     action = actions[0]
-    try:
-        if int(value(action, policy.day_field)) != policy.days:
+    expected = {policy.day_field: policy.days}
+    if policy.kind == "noncurrent":
+        expected["NewerNoncurrentVersions"] = policy.versions
+    for name, desired in expected.items():
+        fields = children(action, name)
+        if len(fields) > 1:
             return False
-    except ValueError:
-        return False
-    if len(children(action, policy.day_field)) != 1:
-        return False
+        if desired is None:
+            # MinIO may return a zero-valued optional field instead of omitting it.
+            if fields and (fields[0].text or "").strip() != "0":
+                return False
+        else:
+            if not fields:
+                return False
+            try:
+                if int(fields[0].text or "") != desired:
+                    return False
+            except ValueError:
+                return False
     for field in action:
         name = local(field.tag)
-        if name == policy.day_field:
+        if name in expected:
             continue
-        if policy.kind == "noncurrent" and name == "NewerNoncurrentVersions":
-            if (field.text or "0") == "0":
-                continue
         if policy.kind == "current" and name in {
             "ExpiredObjectDeleteMarker", "ExpiredObjectAllVersions"
         } and (field.text or "").lower() == "false":
@@ -139,13 +149,22 @@ def matches(rule, policy):
     return True
 
 
+def make_action(ns, policy):
+    action = ET.Element(ns + policy.action)
+    if policy.days is not None:
+        ET.SubElement(action, ns + policy.day_field).text = str(policy.days)
+    if policy.kind == "noncurrent" and policy.versions is not None:
+        ET.SubElement(action, ns + "NewerNoncurrentVersions").text = str(policy.versions)
+    return action
+
+
 def make_rule(root, policy):
     ns = root_namespace(root)
     rule = ET.Element(ns + "Rule")
     for tag, text in (("ID", policy.rule_id), ("Status", "Enabled")):
         ET.SubElement(rule, ns + tag).text = text
     ET.SubElement(ET.SubElement(rule, ns + "Filter"), ns + "Prefix")
-    ET.SubElement(ET.SubElement(rule, ns + policy.action), ns + policy.day_field).text = str(policy.days)
+    rule.append(make_action(ns, policy))
     return rule
 
 
@@ -183,8 +202,7 @@ def set_action(rule, policy):
     a = old[0]
     index = list(rule).index(a)
     ns = root_namespace(rule)
-    replacement = ET.Element(ns + policy.action)
-    ET.SubElement(replacement, ns + policy.day_field).text = str(policy.days)
+    replacement = make_action(ns, policy)
     rule.remove(a)
     rule.insert(index, replacement)
 
@@ -239,10 +257,10 @@ def int_setting(v, key, low, high):
     return n
 
 
-def optional_days(v, key):
+def optional_integer(v, key, high):
     if v is None or v == "" or str(v).lower() in {"off", "disabled", "none", "null"}:
         return None
-    return int_setting(v, key, 1, 365000)
+    return int_setting(v, key, 1, high)
 
 
 def list_setting(v, key):
@@ -318,7 +336,7 @@ def load_config(env=None):
         "include_buckets", "exclude_buckets", "metrics", "allow_insecure_http",
     }, "config")
     p = mapping(raw.get("policy", {}), {
-        "expiration_days", "noncurrent_days", "rule_id_prefix",
+        "expiration_days", "noncurrent_days", "noncurrent_versions", "rule_id_prefix",
         "versioning_statuses", "expiration_scope",
     }, "policy")
     m = mapping(raw.get("metrics", {}), {"host", "port"}, "metrics")
@@ -331,13 +349,17 @@ def load_config(env=None):
     if not isinstance(prefix, str) or not prefix or len(prefix.encode()) > 240:
         raise ConfigError("rule_id_prefix must be 1..240 bytes")
     policies = []
-    for kind, ek, k, default in (
-        ("current", "CONTROLLER_EXPIRATION_DAYS", "expiration_days", None),
-        ("noncurrent", "CONTROLLER_NONCURRENT_DAYS", "noncurrent_days", 1),
-    ):
-        d = optional_days(get(ek, p, k, default), k)
-        if d is not None:
-            policies.append(Policy(kind, d, prefix + "-" + kind))
+    current_days = optional_integer(get("CONTROLLER_EXPIRATION_DAYS", p, "expiration_days", None),
+                                    "expiration_days", 365000)
+    versions = optional_integer(get("CONTROLLER_NONCURRENT_VERSIONS", p, "noncurrent_versions", None),
+                                "noncurrent_versions", 100)
+    # Preserve the default one-day policy unless a count-only policy is selected.
+    days = optional_integer(get("CONTROLLER_NONCURRENT_DAYS", p, "noncurrent_days",
+                                None if versions is not None else 1), "noncurrent_days", 365000)
+    if current_days is not None:
+        policies.append(Policy("current", current_days, prefix + "-current"))
+    if days is not None or versions is not None:
+        policies.append(Policy("noncurrent", days, prefix + "-noncurrent", versions))
     if not policies:
         raise ConfigError("at least one lifecycle policy must be enabled")
     statuses = list_setting(get("CONTROLLER_VERSIONING_STATUSES", p, "versioning_statuses",

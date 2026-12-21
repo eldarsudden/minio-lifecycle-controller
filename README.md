@@ -6,7 +6,7 @@ Lightweight, standalone daemon that continuously reconciles bucket lifecycle pol
 
 - Discover existing and newly created buckets on each sweep.
 - Reconcile two independent policy types:
-  - **Non-current versions**: one enabled, bucket-wide `NoncurrentVersionExpiration` with the configured `NoncurrentDays` (default: 1).
+  - **Non-current versions**: one enabled, bucket-wide `NoncurrentVersionExpiration` with `NoncurrentDays`, `NewerNoncurrentVersions`, or both (default: one day, no version count limit).
   - **Current objects**: optional `Expiration.Days` (disabled by default).
 - Merge existing raw XML instead of replacing unrelated rules. Retain transitions, filters, delete-marker cleanup, and other MinIO-specific lifecycle actions.
 - For non-current expiry, prefer an existing enabled, unrestricted rule; correct it in place and eliminate duplicate non-current actions even in scoped or disabled rules. If a duplicate rule also contains other actions, retain those actions and its filter. This is intentionally authoritative for non-current expiry across the bucket.
@@ -98,7 +98,8 @@ env:
   CONTROLLER_MODE: "audit"
   CONTROLLER_INTERVAL_SECONDS: "300"
   CONTROLLER_TIMEOUT_SECONDS: "30"
-  CONTROLLER_NONCURRENT_DAYS: "1"
+  CONTROLLER_NONCURRENT_DAYS: "off"
+  CONTROLLER_NONCURRENT_VERSIONS: "1"
   CONTROLLER_EXPIRATION_DAYS: "off"
   CONTROLLER_EXPIRATION_SCOPE: "versioned"
   CONTROLLER_INCLUDE_BUCKETS: "*"
@@ -111,20 +112,20 @@ metrics:
     enabled: true
 ```
 
-In this example, the controller audits non-current versions with a one-day retention policy and does not manage current-object expiration. It scans enabled and suspended versioned buckets by default, excluding the listed patterns. For an internal HTTP-only S3 endpoint, explicitly opt in with `CONTROLLER_ALLOW_INSECURE_HTTP: "true"`; prefer HTTPS in production.
+In this example, the controller audits non-current versions with a retention count of one previous version per object (no age condition) and does not manage current-object expiration. It scans enabled and suspended versioned buckets by default, excluding the listed patterns. For an internal HTTP-only S3 endpoint, explicitly opt in with `CONTROLLER_ALLOW_INSECURE_HTTP: "true"`; prefer HTTPS in production.
 
 Install or upgrade using the classic Helm repository:
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.3.0 --namespace storage -f values.yaml
+  --version 0.4.0 --namespace storage -f values.yaml
 ```
 
 Alternatively, use the same values with the OCI chart:
 
 ```bash
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.3.0 --namespace storage -f values.yaml
+  --version 0.4.0 --namespace storage -f values.yaml
 ```
 
 The packaged chart uses the matching container image release by default. Override `image.repository`, `image.tag`, and optionally `imagePullSecrets` if you mirror the image to a private registry.
@@ -192,7 +193,8 @@ env:
     interval_seconds: 300
     timeout_seconds: 30
     policy:
-      noncurrent_days: 1
+      noncurrent_days: "off"
+      noncurrent_versions: 1
       expiration_days: "off"
       expiration_scope: versioned
       versioning_statuses: [Enabled, Suspended]
@@ -223,10 +225,10 @@ Install or upgrade using the same Helm repository and the multi-cluster values f
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.3.0 --namespace storage -f examples/values-multicluster.yaml
+  --version 0.4.0 --namespace storage -f examples/values-multicluster.yaml
 ```
 
-Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one day, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
+Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one previous version per object, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
 
 The global mode, interval, and lifecycle policy apply to every configured target. To enforce different retention periods or modes on different clusters, use separate, non-overlapping Helm releases. When switching from a single-target configuration, remove `env.MINIO_ENDPOINT` and any conflicting individual controller environment variables. When upgrading from chart 0.1.0, use `--reset-values` with a complete new values file: the old `existingSecret`, `envFrom` and `extraEnv` options have been removed. Chart 0.3.0 accepts Access Key and Secret Key only; when upgrading from earlier releases, pass the refreshed values file with `--reset-values`. After reviewing audit results for **all** targets, set `mode: enforce` inside the YAML and rerun the upgrade only if the resulting lifecycle changes are intended.
 
@@ -253,7 +255,8 @@ All settings can be supplied through environment variables. No config file is ne
 | CONTROLLER_MODE | audit | audit or enforce |
 | CONTROLLER_INTERVAL_SECONDS | 300 | Seconds between sweeps |
 | CONTROLLER_TIMEOUT_SECONDS | 30 | Timeout per S3 request |
-| CONTROLLER_NONCURRENT_DAYS | 1 | Positive integer, or off to disable |
+| CONTROLLER_NONCURRENT_DAYS | 1 (off if a count is configured) | Age threshold in days; positive integer or `off` |
+| CONTROLLER_NONCURRENT_VERSIONS | off | Number of most recent non-current versions to retain (1–100), or `off` |
 | CONTROLLER_EXPIRATION_DAYS | off | Positive integer, or off to disable |
 | CONTROLLER_EXPIRATION_SCOPE | versioned | versioned or all |
 | CONTROLLER_VERSIONING_STATUSES | Enabled,Suspended | Managed states for versioned policies |
@@ -263,6 +266,46 @@ All settings can be supplied through environment variables. No config file is ne
 | CONTROLLER_ALLOW_INSECURE_HTTP | false | Explicit opt-in for plaintext HTTP |
 | CONTROLLER_METRICS_HOST | 0.0.0.0 | Metrics bind address |
 | CONTROLLER_METRICS_PORT | 9090 | Set to 0 to disable HTTP endpoints |
+
+## Non-current version retention
+
+Choose age-based retention, a fixed number of previous versions, or both. The count excludes the current version and applies to each object independently. A count-only rule is a MinIO extension; confirm your MinIO server supports it before enabling enforcement. The scanner applies expiration asynchronously.
+
+| Goal | `noncurrent_days` | `noncurrent_versions` |
+| --- | --- | --- |
+| Age only (original default) | `1` | `"off"` |
+| Keep one previous version regardless of its age | `"off"` | `1` |
+| Keep three previous versions; expire older ones after seven days | `7` | `3` |
+
+For the count-only policy in a single-cluster Helm values file:
+
+```yaml
+env:
+  CONTROLLER_NONCURRENT_DAYS: "off"
+  CONTROLLER_NONCURRENT_VERSIONS: "1"
+  CONTROLLER_EXPIRATION_DAYS: "off"
+```
+
+In `CONTROLLER_CONFIG_YAML` (for example, in the multi-cluster Helm values), use:
+
+```yaml
+policy:
+  noncurrent_days: "off"
+  noncurrent_versions: 1
+  expiration_days: "off"
+```
+
+If only `noncurrent_versions` is supplied and no explicit `noncurrent_days` is present, the controller omits the age condition. If both are explicitly set to positive numbers, it writes both conditions into the same lifecycle rule: a non-current version must be older than the retained count and meet the age threshold to become eligible for expiration. Both `off` disables management of the non-current action (at least one policy must remain enabled); it does not delete existing rules from the bucket.
+
+For `noncurrent_versions: 1` with age disabled, the managed XML action is:
+
+```xml
+<NoncurrentVersionExpiration>
+  <NewerNoncurrentVersions>1</NewerNoncurrentVersions>
+</NoncurrentVersionExpiration>
+```
+
+The current version and the most recent non-current version remain outside this action's expiry scope; additional older versions can be permanently deleted. Start in `audit` and verify excluded buckets, backups, and retention requirements before switching to `enforce`.
 
 ## Multiline YAML through ENV
 
@@ -280,6 +323,7 @@ environment:
     policy:
       expiration_days: 30
       noncurrent_days: 1
+      noncurrent_versions: "off"
       expiration_scope: versioned
       versioning_statuses: [Enabled, Suspended]
     exclude_buckets: ["backups-*", "velero-*"]
@@ -353,11 +397,11 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.3.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.4.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
 
 ```sh
-docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.3.0
-helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.3.0
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.4.0
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.4.0
 ```
 
 No live MinIO deployment is needed for unit tests; perform a staging integration test before production.

@@ -25,12 +25,14 @@ In this example, the Secret must contain `access-key` and `secret-key`. Every ma
 
 ```sh
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.3.0 --namespace storage --create-namespace -f values.yaml
+  --version 0.4.0 --namespace storage --create-namespace -f values.yaml
 ```
 
 Version tags publish both the multi-platform Docker image and the matching OCI Helm chart to GHCR. The packaged chart defaults to the release image tag. You can also deploy the local source chart using `./charts/minio-lifecycle-controller` instead of the OCI URL (omit `--version`). Override `image.repository` and `image.tag` for internal registries. The controller defaults to audit if `env.CONTROLLER_MODE` is not set. Enable `enforce` only after observing audit output.
 
 For several MinIO endpoints, use `env.CONTROLLER_CONFIG_YAML` as a multiline string; do not specify conflicting individual controller ENV overrides or `MINIO_ENDPOINT`. See the complete [multi-cluster Helm values](../../examples/values-multicluster.yaml) and [installation instructions](../../README.md#multiple-minio-clusters-prod-and-dev).
+
+For count-only non-current retention, set `env.CONTROLLER_NONCURRENT_DAYS: "off"` and `env.CONTROLLER_NONCURRENT_VERSIONS: "1"` (or `noncurrent_days: "off"` and `noncurrent_versions: 1` in the YAML policy). See [retention modes](../../README.md#non-current-version-retention).
 
 **Upgrading to 0.3.0:** credentials use Access Key and Secret Key only. Use the updated examples and `--reset-values` with a complete values file.
 

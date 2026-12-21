@@ -20,7 +20,8 @@ env:
     interval_seconds: 300
     timeout_seconds: 30
     policy:
-      noncurrent_days: 1
+      noncurrent_days: "off"
+      noncurrent_versions: 1
       expiration_days: "off"
       expiration_scope: versioned
       versioning_statuses: [Enabled, Suspended]

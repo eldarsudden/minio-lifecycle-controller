@@ -1,6 +1,6 @@
 image:
   repository: ghcr.io/eldarsudden/minio-lifecycle-controller
-  tag: "v0.3.0"
+  tag: "v0.4.0"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 # A single replica and Recreate avoid competing lifecycle writers.
@@ -15,7 +15,8 @@ env: {}
 #   CONTROLLER_CONFIG_YAML: |
 #     mode: audit
 #     policy:
-#       noncurrent_days: 1
+#       noncurrent_days: "off"
+#       noncurrent_versions: 1
 # Map environment variables to individual keys of existing Kubernetes Secrets.
 envs:
   secretMappings: {}

@@ -14,6 +14,7 @@ services:
         timeout_seconds: 30
         policy:
           noncurrent_days: 1
+          noncurrent_versions: "off"
           expiration_days: 30
           expiration_scope: versioned
           versioning_statuses: [Enabled, Suspended]
