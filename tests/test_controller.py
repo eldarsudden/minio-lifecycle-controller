@@ -152,6 +152,28 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(fingerprint(new[1]), fingerprint(old[1]))
         self.assertEqual(len(new), 3)
 
+    def test_expired_delete_marker_policy_is_additive_and_idempotent(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true"))
+        marker = "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+        purge = "<Expiration><Days>90</Days><ExpiredObjectAllVersions>true</ExpiredObjectAllVersions></Expiration>"
+        old = xml(rule("scoped", marker, "<Filter><Prefix>logs/</Prefix></Filter>"),
+                  rule("disabled", marker, status="Disabled"), rule("purge", purge))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(changes, ["minio-lifecycle-controller-noncurrent",
+                                   "minio-lifecycle-controller-delete-marker"])
+        self.assertEqual([fingerprint(r) for r in desired[:3]], [fingerprint(r) for r in old])
+        expiration = children(desired[-1], "Expiration")[0]
+        self.assertEqual([child.tag for child in expiration], ["ExpiredObjectDeleteMarker"])
+        self.assertEqual(value(expiration, "ExpiredObjectDeleteMarker"), "true")
+        self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_existing_global_expired_delete_marker_rule_is_reused(self):
+        config = load_config(env(CONTROLLER_CONFIG_YAML="policy:\n  noncurrent_days: 'off'\n  expire_delete_marker: true\n"))
+        old = xml(rule("existing", "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(changes, [])
+        self.assertEqual(fingerprint(desired), fingerprint(old))
+
     def test_rule_id_collision_fails_closed(self):
         with self.assertRaises(Conflict):
             plan(xml(rule(P.rule_id, current(7))), [P])
@@ -244,6 +266,20 @@ class ConfigTests(unittest.TestCase):
 
 
 class ReconcileTests(unittest.TestCase):
+    def test_expired_delete_marker_follows_mode_and_versioning(self):
+        settings = env(CONTROLLER_NONCURRENT_DAYS="off", CONTROLLER_EXPIRE_DELETE_MARKER="true")
+        client = FakeClient(version="Suspended")
+        config = load_config(settings)
+        self.assertEqual(reconcile_bucket(client, config, config.targets[0], "example"), "drift")
+        self.assertEqual(client.writes, 0)
+        config = load_config(dict(settings, CONTROLLER_MODE="enforce"))
+        self.assertEqual(reconcile_bucket(client, config, config.targets[0], "example"), "remediated")
+        self.assertEqual(reconcile_bucket(client, config, config.targets[0], "example"), "compliant")
+        self.assertEqual(client.writes, 1)
+        unversioned = FakeClient(version="")
+        self.assertEqual(reconcile_bucket(unversioned, config, config.targets[0], "example"), "skipped")
+        self.assertEqual(unversioned.writes, 0)
+
     def test_audit_no_change(self):
         c = load_config(env())
         f = FakeClient()

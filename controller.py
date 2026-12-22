@@ -104,7 +104,7 @@ class Policy:
 
     @property
     def action(self):
-        return "Expiration" if self.kind == "current" else "NoncurrentVersionExpiration"
+        return "NoncurrentVersionExpiration" if self.kind == "noncurrent" else "Expiration"
 
     @property
     def day_field(self):
@@ -118,6 +118,9 @@ def matches(rule, policy):
     if len(actions) != 1:
         return False
     action = actions[0]
+    if policy.kind == "delete-marker":
+        return (value(action, "ExpiredObjectDeleteMarker").lower() == "true"
+                and value(action, "ExpiredObjectAllVersions").lower() != "true")
     expected = {policy.day_field: policy.days}
     if policy.kind == "noncurrent":
         expected["NewerNoncurrentVersions"] = policy.versions
@@ -151,6 +154,8 @@ def matches(rule, policy):
 
 def make_action(ns, policy):
     action = ET.Element(ns + policy.action)
+    if policy.kind == "delete-marker":
+        ET.SubElement(action, ns + "ExpiredObjectDeleteMarker").text = "true"
     if policy.days is not None:
         ET.SubElement(action, ns + policy.day_field).text = str(policy.days)
     if policy.kind == "noncurrent" and policy.versions is not None:
@@ -213,12 +218,18 @@ def plan(root, policies):
     Noncurrent policy is authoritative bucket-wide: retain precisely one
     NoncurrentVersionExpiration, including removal of scoped duplicates.
     Current expiry only reconciles unrestricted current-object expiry.
+    Delete-marker cleanup ensures a global rule and preserves existing rules.
     """
     result = ET.fromstring(ET.tostring(root))
     changed = []
     for policy in policies:
         rules = children(result, "Rule")
-        existing = [(r, a) for r in rules for a in policy_actions(r, policy)]
+        if policy.kind == "delete-marker":
+            if any(matches(r, policy) for r in rules):
+                continue
+            existing = []
+        else:
+            existing = [(r, a) for r in rules for a in policy_actions(r, policy)]
         if policy.kind == "current":
             existing = [(r, a) for r, a in existing if unrestricted(r)]
         # Reuse an enabled global rule, preferably an already-correct one.
@@ -337,7 +348,7 @@ def load_config(env=None):
     }, "config")
     p = mapping(raw.get("policy", {}), {
         "expiration_days", "noncurrent_days", "noncurrent_versions", "rule_id_prefix",
-        "versioning_statuses", "expiration_scope",
+        "versioning_statuses", "expiration_scope", "expire_delete_marker",
     }, "policy")
     m = mapping(raw.get("metrics", {}), {"host", "port"}, "metrics")
     def get(env_key, obj, key, default):
@@ -360,6 +371,9 @@ def load_config(env=None):
         policies.append(Policy("current", current_days, prefix + "-current"))
     if days is not None or versions is not None:
         policies.append(Policy("noncurrent", days, prefix + "-noncurrent", versions))
+    if bool_setting(get("CONTROLLER_EXPIRE_DELETE_MARKER", p, "expire_delete_marker", False),
+                    "expire_delete_marker"):
+        policies.append(Policy("delete-marker", None, prefix + "-delete-marker"))
     if not policies:
         raise ConfigError("at least one lifecycle policy must be enabled")
     statuses = list_setting(get("CONTROLLER_VERSIONING_STATUSES", p, "versioning_statuses",
