@@ -118,14 +118,14 @@ Install or upgrade using the classic Helm repository:
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.6.0 --namespace storage -f values.yaml
+  --version 0.6.1 --namespace storage -f values.yaml
 ```
 
 Alternatively, use the same values with the OCI chart:
 
 ```bash
 helm upgrade --install lifecycle oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller \
-  --version 0.6.0 --namespace storage -f values.yaml
+  --version 0.6.1 --namespace storage -f values.yaml
 ```
 
 The packaged chart uses the matching container image release by default. Override `image.repository`, `image.tag`, and optionally `imagePullSecrets` if you mirror the image to a private registry.
@@ -224,7 +224,7 @@ Install or upgrade using the same Helm repository and the multi-cluster values f
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.6.0 --namespace storage -f examples/values-multicluster.yaml
+  --version 0.6.1 --namespace storage -f examples/values-multicluster.yaml
 ```
 
 Replace the example endpoints and bucket patterns first. Use the S3 API origins reachable from the Kubernetes pod. The sample starts in audit mode across both targets. Both use a shared non-current retention policy of one previous version per object, with current-object expiration unmanaged. Global exclusions apply to both targets; production additionally excludes `critical-*`, and development includes only `dev-*` and `test-*`. Exclusions win over inclusions.
@@ -243,7 +243,7 @@ Starting with chart 0.5.0, you can pass the PEM CA bundle directly through the H
 
 ```bash
 helm upgrade --install lifecycle minio-lifecycle/minio-lifecycle-controller \
-  --version 0.6.0 --namespace storage -f values.yaml \
+  --version 0.6.1 --namespace storage -f values.yaml \
   --set-file caBundle=./ca.crt
 ```
 
@@ -404,7 +404,7 @@ The current version and the most recent non-current version remain outside this 
 Starting with version 0.6.0, set `policy.expire_delete_marker: true` in the YAML configuration, or set
 `CONTROLLER_EXPIRE_DELETE_MARKER=true` through the environment. The controller
 ensures bucket-wide cleanup for delete markers that are the only remaining
-version of an object. If a managed non-current expiry rule has no conflicting
+version of an object. Starting with 0.6.1, if a managed non-current expiry rule has no conflicting
 `Expiration` action, the controller puts both actions in that rule, preserving
 its ID, filter and other actions. On upgrade from 0.6.0, it moves the
 controller-owned standalone delete-marker action into the compatible rule,
@@ -521,11 +521,11 @@ python -m unittest discover -s tests -v
 docker build -t minio-lifecycle-controller:local .
 ```
 
-CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.6.0`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
+CI runs unit tests, validates the Helm chart and builds amd64/arm64 container images on main, pull requests and version tags. On a stable version tag such as `v0.6.1`, CI also publishes a versioned multi-platform Docker image and a version-matched OCI Helm chart to GHCR.
 
 ```sh
-docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.6.0
-helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.6.0
+docker pull ghcr.io/eldarsudden/minio-lifecycle-controller:v0.6.1
+helm pull oci://ghcr.io/eldarsudden/charts/minio-lifecycle-controller --version 0.6.1
 ```
 
 No live MinIO deployment is needed for unit tests; perform a staging integration test before production.
