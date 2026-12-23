@@ -212,24 +212,68 @@ def set_action(rule, policy):
     rule.insert(index, replacement)
 
 
+def reconcile_delete_marker(root, policy, noncurrent, changed):
+    """Reuse a compatible managed noncurrent rule; migrate only our legacy action."""
+    rules = children(root, "Rule")
+    covered = [r for r in rules if matches(r, policy)]
+    # NoncurrentVersionExpiration and Expiration can share a Rule, but
+    # ExpiredObjectDeleteMarker cannot share Expiration with Days or Date.
+    host = next((r for r in rules if noncurrent is not None
+                 and matches(r, noncurrent)
+                 and (not children(r, "Expiration") or r in covered)), None)
+    if host is not None:
+        # Only the exact controller-owned marker action from 0.6.0 is
+        # eligible for migration. Do not lose unknown expiration fields
+        # or modify a separately configured user-owned cleanup rule.
+        legacy = []
+        for r in covered:
+            if r is host or value(r, "ID") != policy.rule_id:
+                continue
+            action = children(r, "Expiration")[0]
+            if (not r.attrib and not action.attrib and len(action) == 1
+                    and local(action[0].tag) == "ExpiredObjectDeleteMarker"
+                    and not action[0].attrib and not len(action[0])):
+                legacy.append((r, action))
+        independent = [r for r in covered if r is not host
+                       and not any(r is old for old, _ in legacy)]
+        if host in covered or not independent:
+            if host not in covered:
+                host.append(make_action(root_namespace(host), policy))
+                changed.append(label(host))
+            for rule, action in legacy:
+                remove_action(root, rule, action)
+                changed.append(label(rule))
+            return
+    # No compatible managed host, or a separately configured cleanup
+    # already covers the bucket. Never overwrite another Expiration.
+    if covered:
+        return
+    if any(value(r, "ID") == policy.rule_id for r in rules):
+        raise Conflict(f"rule ID {policy.rule_id} collides with an unrelated rule")
+    root.append(make_rule(root, policy))
+    changed.append(policy.rule_id)
+
+
 def plan(root, policies):
     """Merge managed actions without discarding unrelated lifecycle clauses.
 
     Noncurrent policy is authoritative bucket-wide: retain precisely one
     NoncurrentVersionExpiration, including removal of scoped duplicates.
     Current expiry only reconciles unrestricted current-object expiry.
-    Delete-marker cleanup ensures a global rule and preserves existing rules.
+    Delete-marker cleanup shares a compatible managed noncurrent rule.
     """
     result = ET.fromstring(ET.tostring(root))
     changed = []
-    for policy in policies:
-        rules = children(result, "Rule")
+    policies = tuple(policies)
+    noncurrent = next((p for p in policies if p.kind == "noncurrent"), None)
+    # Reconcile the noncurrent keeper before selecting a delete-marker host,
+    # regardless of the order in which the caller provided its policies.
+    for policy in sorted(policies, key=lambda p: p.kind == "delete-marker"):
         if policy.kind == "delete-marker":
-            if any(matches(r, policy) for r in rules):
-                continue
-            existing = []
-        else:
-            existing = [(r, a) for r in rules for a in policy_actions(r, policy)]
+            reconcile_delete_marker(result, policy, noncurrent, changed)
+            continue
+        rules = children(result, "Rule")
+        existing = [(r, a) for r in rules for a in policy_actions(r, policy)]
         if policy.kind == "current":
             existing = [(r, a) for r, a in existing if unrestricted(r)]
         # Reuse an enabled global rule, preferably an already-correct one.

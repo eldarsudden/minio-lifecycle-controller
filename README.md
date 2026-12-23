@@ -8,7 +8,7 @@ Lightweight, standalone daemon that continuously reconciles bucket lifecycle pol
 - Reconcile independent policy types:
   - **Non-current versions**: one enabled, bucket-wide `NoncurrentVersionExpiration` with `NoncurrentDays`, `NewerNoncurrentVersions`, or both (default: one day, no version count limit).
   - **Current objects**: optional `Expiration.Days` (disabled by default).
-  - **Expired delete markers**: optional `Expiration.ExpiredObjectDeleteMarker` (disabled by default).
+  - **Expired delete markers**: optional `Expiration.ExpiredObjectDeleteMarker` (disabled by default), combined with the managed non-current expiry rule when compatible.
 - Merge existing raw XML instead of replacing unrelated rules. Retain transitions, filters, delete-marker cleanup, and other MinIO-specific lifecycle actions.
 - For non-current expiry, prefer an existing enabled, unrestricted rule; correct it in place and eliminate duplicate non-current actions even in scoped or disabled rules. If a duplicate rule also contains other actions, retain those actions and its filter. This is intentionally authoritative for non-current expiry across the bucket.
 - For current expiry, reconcile unrestricted current-object rules while retaining scoped current-object rules and distinct delete-marker and purge-all actions.
@@ -403,11 +403,20 @@ The current version and the most recent non-current version remain outside this 
 
 Starting with version 0.6.0, set `policy.expire_delete_marker: true` in the YAML configuration, or set
 `CONTROLLER_EXPIRE_DELETE_MARKER=true` through the environment. The controller
-ensures an enabled bucket-wide rule for delete markers that are the only
-remaining version of an object. It reuses an existing enabled bucket-wide
-cleanup rule and preserves scoped rules. The controller reports drift in audit
-mode and writes the rule in enforce mode. Setting the option back to `false`
-stops reconciliation of this action. Existing lifecycle rules stay in place.
+ensures bucket-wide cleanup for delete markers that are the only remaining
+version of an object. If a managed non-current expiry rule has no conflicting
+`Expiration` action, the controller puts both actions in that rule, preserving
+its ID, filter and other actions. On upgrade from 0.6.0, it moves the
+controller-owned standalone delete-marker action into the compatible rule,
+removing the old rule only if it has no other actions. Existing independently
+configured bucket-wide cleanup rules and scoped rules are preserved.
+
+If non-current expiry is unmanaged or the managed rule already has an
+incompatible `Expiration` action (such as `Days` or `Date`), a separate
+cleanup rule is still necessary: S3 does not permit those fields together with
+`ExpiredObjectDeleteMarker`. The controller reports drift in audit mode and
+writes changes in enforce mode. Setting the option back to `false` stops
+reconciliation of this action without removing existing rules.
 
 ```yaml
 policy:

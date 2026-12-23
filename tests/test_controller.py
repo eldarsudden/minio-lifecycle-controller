@@ -159,13 +159,112 @@ class PolicyTests(unittest.TestCase):
         old = xml(rule("scoped", marker, "<Filter><Prefix>logs/</Prefix></Filter>"),
                   rule("disabled", marker, status="Disabled"), rule("purge", purge))
         desired, changes = plan(old, config.policies)
-        self.assertEqual(changes, ["minio-lifecycle-controller-noncurrent",
-                                   "minio-lifecycle-controller-delete-marker"])
+        self.assertEqual(changes, ["minio-lifecycle-controller-noncurrent"])
+        self.assertEqual(len(desired), 4)
+        self.assertEqual(value(children(desired[-1], "NoncurrentVersionExpiration")[0],
+                               "NoncurrentDays"), "1")
         self.assertEqual([fingerprint(r) for r in desired[:3]], [fingerprint(r) for r in old])
         expiration = children(desired[-1], "Expiration")[0]
         self.assertEqual([child.tag for child in expiration], ["ExpiredObjectDeleteMarker"])
         self.assertEqual(value(expiration, "ExpiredObjectDeleteMarker"), "true")
         self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_delete_marker_combines_with_new_noncurrent_rule(self):
+        for config in (load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true")),
+                       load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true",
+                                       CONTROLLER_NONCURRENT_VERSIONS="2"))):
+            with self.subTest(policies=config.policies):
+                desired, changes = plan(new_root(), config.policies)
+                self.assertEqual(len(children(desired, "Rule")), 1)
+                self.assertEqual(changes, [config.policies[0].rule_id])
+                r = desired[0]
+                self.assertEqual(value(children(r, "Expiration")[0],
+                                       "ExpiredObjectDeleteMarker"), "true")
+                self.assertTrue(children(r, "NoncurrentVersionExpiration"))
+                self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_upgrade_combines_controller_owned_legacy_delete_marker(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true",
+                                 CONTROLLER_RULE_ID_PREFIX="custom"))
+        marker = "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+        old = xml(rule("custom-noncurrent", noncurrent(1)),
+                  rule("custom-delete-marker", marker))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(changes, ["custom-noncurrent", "custom-delete-marker"])
+        self.assertEqual(len(desired), 1)
+        self.assertEqual(value(desired[0], "ID"), "custom-noncurrent")
+        self.assertEqual(value(children(desired[0], "Expiration")[0],
+                               "ExpiredObjectDeleteMarker"), "true")
+        self.assertEqual(plan(desired, config.policies)[1], [])
+        self.assertEqual(len(old), 2)
+
+    def test_upgrade_keeps_other_actions_on_legacy_rule(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true"))
+        marker = "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+        transition = "<Transition><Days>90</Days><StorageClass>WARM</StorageClass></Transition>"
+        old = xml(rule("existing", noncurrent(1)),
+                  rule(config.policies[-1].rule_id, marker + transition))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(set(changes), {"existing", config.policies[-1].rule_id})
+        self.assertEqual(len(desired), 2)
+        self.assertEqual(fingerprint(children(desired[1], "Transition")[0]),
+                         fingerprint(children(old[1], "Transition")[0]))
+        self.assertFalse(children(desired[1], "Expiration"))
+        self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_delete_marker_with_current_days_uses_compatible_noncurrent_rule(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true",
+                                 CONTROLLER_EXPIRATION_DAYS="30"))
+        desired, changes = plan(new_root(), config.policies)
+        self.assertEqual(len(desired), 2)
+        self.assertEqual(changes, [config.policies[0].rule_id, config.policies[1].rule_id])
+        self.assertEqual(value(children(desired[0], "Expiration")[0], "Days"), "30")
+        expiration = children(desired[1], "Expiration")[0]
+        self.assertEqual(value(expiration, "ExpiredObjectDeleteMarker"), "true")
+        self.assertFalse(children(expiration, "Days"))
+        self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_delete_marker_falls_back_when_existing_noncurrent_has_expiration(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true"))
+        for expiration in (current(30),
+                           "<Expiration><Date>2030-01-01T00:00:00Z</Date></Expiration>",
+                           "<Expiration><Days>90</Days><ExpiredObjectAllVersions>true</ExpiredObjectAllVersions></Expiration>"):
+            with self.subTest(expiration=expiration):
+                old = xml(rule("existing", noncurrent(1) + expiration))
+                desired, changes = plan(old, config.policies)
+                self.assertEqual(len(desired), 2)
+                self.assertEqual(changes, [config.policies[-1].rule_id])
+                self.assertEqual(fingerprint(desired[0]), fingerprint(old[0]))
+                self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_existing_user_global_marker_is_preserved_with_noncurrent(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="true"))
+        old = xml(rule("custom-user-marker",
+                       "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"),
+                  rule("custom-user-noncurrent", noncurrent(1)))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(changes, [])
+        self.assertEqual(fingerprint(desired), fingerprint(old))
+
+    def test_delete_marker_only_does_not_change_unmanaged_noncurrent(self):
+        config = load_config(env(CONTROLLER_NONCURRENT_DAYS="off",
+                                 CONTROLLER_EXPIRE_DELETE_MARKER="true"))
+        old = xml(rule("unmanaged", noncurrent(1)))
+        desired, changes = plan(old, config.policies)
+        self.assertEqual(len(desired), 2)
+        self.assertEqual(fingerprint(desired[0]), fingerprint(old[0]))
+        self.assertEqual(changes, [config.policies[0].rule_id])
+        self.assertEqual(plan(desired, config.policies)[1], [])
+
+    def test_disabled_delete_marker_management_preserves_combined_action(self):
+        config = load_config(env(CONTROLLER_EXPIRE_DELETE_MARKER="false"))
+        marker = "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"
+        old = xml(rule("existing", noncurrent(2) + marker))
+        desired, _ = plan(old, config.policies)
+        self.assertEqual(value(children(desired[0], "Expiration")[0],
+                               "ExpiredObjectDeleteMarker"), "true")
+        self.assertEqual(value(children(desired[0], "NoncurrentVersionExpiration")[0],
+                               "NoncurrentDays"), "1")
 
     def test_existing_global_expired_delete_marker_rule_is_reused(self):
         config = load_config(env(CONTROLLER_CONFIG_YAML="policy:\n  noncurrent_days: 'off'\n  expire_delete_marker: true\n"))
@@ -266,6 +365,26 @@ class ConfigTests(unittest.TestCase):
 
 
 class ReconcileTests(unittest.TestCase):
+    def test_expired_delete_marker_upgrade_audit_enforce_readback(self):
+        settings = env(CONTROLLER_EXPIRE_DELETE_MARKER="true")
+        audit = load_config(settings)
+        old = xml(rule(audit.policies[0].rule_id, noncurrent(1)),
+                  rule(audit.policies[-1].rule_id,
+                       "<Expiration><ExpiredObjectDeleteMarker>true</ExpiredObjectDeleteMarker></Expiration>"))
+        client = FakeClient(old)
+        self.assertEqual(reconcile_bucket(client, audit, audit.targets[0], "example"), "drift")
+        self.assertEqual(client.writes, 0)
+        self.assertEqual(fingerprint(client.root), fingerprint(old))
+        enforce = load_config(dict(settings, CONTROLLER_MODE="enforce"))
+        self.assertEqual(reconcile_bucket(client, enforce, enforce.targets[0], "example"), "remediated")
+        self.assertEqual(client.writes, 1)
+        self.assertEqual(len(client.root), 1)
+        self.assertEqual(value(client.root[0], "ID"), audit.policies[0].rule_id)
+        self.assertEqual(value(children(client.root[0], "Expiration")[0],
+                               "ExpiredObjectDeleteMarker"), "true")
+        self.assertEqual(reconcile_bucket(client, enforce, enforce.targets[0], "example"), "compliant")
+        self.assertEqual(client.writes, 1)
+
     def test_expired_delete_marker_follows_mode_and_versioning(self):
         settings = env(CONTROLLER_NONCURRENT_DAYS="off", CONTROLLER_EXPIRE_DELETE_MARKER="true")
         client = FakeClient(version="Suspended")
